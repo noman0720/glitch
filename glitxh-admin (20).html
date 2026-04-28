@@ -1,0 +1,2241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dripster Admin Panel</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+
+<!-- ══ FIREBASE ══ -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+  import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, setDoc, onSnapshot, query, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  const firebaseConfig = {
+    apiKey: "AIzaSyDF8otfsgo7Wt_6Vh1TymG7RHVAThm45xw",
+    authDomain: "dripster-bd.firebaseapp.com",
+    projectId: "dripster-bd",
+    storageBucket: "dripster-bd.firebasestorage.app",
+    messagingSenderId: "772506369338",
+    appId: "1:772506369338:web:5dd7ad4c33c6acdb8d2403"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  // ── AUTH ──
+  window.fbLogin = async (email, password) => {
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch(e) {
+      throw new Error('Invalid email or password.');
+    }
+  };
+
+  window.fbLogout = () => signOut(auth);
+
+  onAuthStateChanged(auth, user => {
+    if (user) {
+      document.getElementById('loginScreen').style.display = 'none';
+      document.getElementById('adminApp').style.display = 'flex';
+      document.getElementById('adminEmail').textContent = user.email;
+      loadProducts();
+    } else {
+      document.getElementById('loginScreen').style.display = 'flex';
+      document.getElementById('adminApp').style.display = 'none';
+    }
+  });
+
+  // ── PRODUCTS ──
+  let unsubscribe = null;
+
+  function loadProducts() {
+    if (unsubscribe) unsubscribe();
+    const q = query(collection(db, "products"), orderBy("createdAt", "desc"));
+    unsubscribe = onSnapshot(q, snapshot => {
+      const products = [];
+      snapshot.forEach(doc => products.push({ firestoreId: doc.id, ...doc.data() }));
+      window.renderAdminProducts(products);
+    });
+  }
+
+  window.fbSaveProduct = async (data, firestoreId) => {
+    if (firestoreId) {
+      await updateDoc(doc(db, "products", firestoreId), { ...data, updatedAt: serverTimestamp() });
+    } else {
+      await addDoc(collection(db, "products"), { ...data, createdAt: serverTimestamp() });
+    }
+  };
+
+  window.fbDeleteProduct = async (firestoreId) => {
+    await deleteDoc(doc(db, "products", firestoreId));
+  };
+
+  // Sync any settings/config doc to Firestore
+  window.fbSyncConfig = async (docId, data) => {
+    try{ await setDoc(doc(db,"site_config",docId), {...data, _ts: serverTimestamp()}, {merge:true}); }
+    catch(e){ console.warn("Firestore sync failed:", e.message); }
+  };
+
+  // Sync product order
+  window.fbSyncProductOrder = async (order) => {
+    try{ await setDoc(doc(db,"site_config","product_order"), {order, _ts: serverTimestamp()}); }
+    catch(e){ console.warn("Order sync failed:", e.message); }
+  };
+
+  // ── IMAGE UPLOAD via Cloudinary (100% free, no credit card) ──
+  // After creating your Cloudinary account, fill these in:
+  window.CLOUDINARY_CLOUD_NAME = "dwqsm8lzw";
+  window.CLOUDINARY_UPLOAD_PRESET = "dripster_products";
+
+  window.fbUploadImage = async (file) => {
+    const cloudName = window.CLOUDINARY_CLOUD_NAME;
+    const uploadPreset = window.CLOUDINARY_UPLOAD_PRESET;
+    if (!cloudName || cloudName === "YOUR_CLOUD_NAME") {
+      throw new Error("Cloudinary not configured yet. See SETUP_GUIDE.txt Step 4.");
+    }
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("upload_preset", uploadPreset);
+    formData.append("folder", "dripster-products");
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+      method: "POST",
+      body: formData
+    });
+    if (!res.ok) throw new Error("Image upload failed. Check your Cloudinary config.");
+    const data = await res.json();
+    return data.secure_url;
+  };
+</script>
+
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
+:root{--black:#111;--white:#fff;--off:#f7f7f5;--border:#e5e5e3;--muted:#767672;--accent:#e63322;--green:#2a7040;--sidebar-bg:#0f0f0f;--font-head:'Syne',sans-serif;--font-body:'DM Sans',sans-serif;}
+body{font-family:var(--font-body);color:var(--black);background:var(--off);font-size:14px;min-height:100vh;}
+
+/* ── LOGIN ── */
+#loginScreen{position:fixed;inset:0;background:linear-gradient(135deg,#0f0f0f 0%,#1a0a0e 100%);display:flex;align-items:center;justify-content:center;z-index:1000;}
+.login-box{background:#fff;border-radius:12px;padding:2.5rem;width:100%;max-width:380px;text-align:center;}
+.login-logo{font-family:var(--font-head);font-size:1.8rem;font-weight:800;letter-spacing:-1px;margin-bottom:.3rem;line-height:normal;overflow:visible;padding-bottom:6px;}
+.login-logo span{color:var(--accent);}
+.login-sub{font-size:.82rem;color:var(--muted);margin-bottom:2rem;}
+.login-field{text-align:left;margin-bottom:1rem;}
+.login-field label{display:block;font-size:.72rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:4px;}
+.login-field input{width:100%;border:1px solid var(--border);border-radius:6px;padding:10px 14px;font-family:var(--font-body);font-size:.9rem;outline:none;transition:border-color .2s;}
+.login-field input:focus{border-color:var(--black);}
+.login-btn{width:100%;background:var(--black);color:#fff;border:none;border-radius:6px;padding:12px;font-family:var(--font-head);font-size:.9rem;font-weight:700;letter-spacing:1px;text-transform:uppercase;cursor:pointer;margin-top:.5rem;transition:background .2s;}
+.login-btn:hover{background:#333;}
+.login-error{color:var(--accent);font-size:.8rem;margin-top:.8rem;min-height:1em;}
+
+/* ── APP SHELL ── */
+#adminApp{display:none;min-height:100vh;flex-direction:column;}
+.admin-topbar{background:var(--sidebar-bg);color:#ccc;display:flex;align-items:center;justify-content:space-between;padding:.7rem 2rem;font-family:var(--font-head);font-size:.82rem;}
+.admin-topbar-logo{font-size:1.1rem;font-weight:800;color:#fff;letter-spacing:-1px;}
+.admin-topbar-logo span{color:var(--accent);}
+.admin-topbar-right{display:flex;align-items:center;gap:1.5rem;}
+.admin-topbar-right span{color:#888;font-size:.78rem;}
+.topbar-btn{background:none;border:1px solid #333;color:#ccc;padding:5px 14px;border-radius:4px;font-family:var(--font-head);font-size:.72rem;font-weight:600;cursor:pointer;transition:all .2s;}
+.topbar-btn:hover{background:#333;color:#fff;}
+.topbar-btn.accent{background:var(--accent);border-color:var(--accent);color:#fff;}
+.topbar-btn.accent:hover{opacity:.9;}
+
+/* ── MAIN LAYOUT ── */
+.admin-body{display:grid;grid-template-columns:220px 1fr;flex:1;}
+.admin-sidebar{background:var(--sidebar-bg);padding:1.5rem 0;border-right:1px solid #222;}
+.sidebar-section{margin-bottom:1.5rem;}
+.sidebar-section-title{font-family:var(--font-head);font-size:.65rem;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#555;padding:0 1.2rem .5rem;}
+.sidebar-item{display:flex;align-items:center;gap:10px;padding:.7rem 1.2rem;color:#888;cursor:pointer;transition:all .2s;font-size:.85rem;border-left:3px solid transparent;}
+.sidebar-item:hover{color:#fff;background:rgba(255,255,255,.05);}
+.sidebar-item.active{color:#fff;background:rgba(255,255,255,.08);border-left-color:var(--accent);}
+.sidebar-item span{font-size:1rem;}
+
+/* ── CONTENT ── */
+.admin-content{padding:2rem;overflow-y:visible;min-height:0;}
+.panel{display:none;}
+.panel.active{display:block;}
+.panel-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;}
+.panel-title{font-family:var(--font-head);font-size:1.4rem;font-weight:800;}
+.btn{border:none;border-radius:4px;padding:9px 18px;font-family:var(--font-head);font-size:.78rem;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;transition:all .2s;}
+.btn-black{background:var(--black);color:#fff;}
+.btn-black:hover{background:#333;}
+.btn-red{background:var(--accent);color:#fff;}
+.btn-red:hover{opacity:.9;}
+.btn-outline{background:#fff;color:var(--black);border:1px solid var(--border);}
+.btn-outline:hover{border-color:var(--black);}
+.btn-green{background:var(--green);color:#fff;}
+.btn-green:hover{opacity:.9;}
+
+/* ── STATS ── */
+.stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:2rem;}
+.stat-card{background:#fff;border-radius:8px;padding:1.2rem 1.4rem;border:1px solid var(--border);}
+.stat-label{font-size:.72rem;color:var(--muted);font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:.3rem;}
+.stat-value{font-family:var(--font-head);font-size:1.8rem;font-weight:800;}
+.stat-delta{font-size:.75rem;color:var(--green);margin-top:.2rem;}
+
+/* ── PRODUCT TABLE ── */
+.table-wrap{background:#fff;border-radius:8px;border:1px solid var(--border);overflow:hidden;}
+.table-toolbar{padding:1rem 1.2rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.8rem;}
+.table-search{flex:1;border:1px solid var(--border);border-radius:4px;padding:7px 12px;font-family:var(--font-body);font-size:.85rem;outline:none;}
+.table-search:focus{border-color:var(--black);}
+table{width:100%;border-collapse:collapse;}
+th{background:var(--off);padding:10px 14px;text-align:left;font-family:var(--font-head);font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);border-bottom:1px solid var(--border);}
+td{padding:10px 14px;border-bottom:1px solid var(--border);font-size:.85rem;vertical-align:middle;}
+tr:last-child td{border-bottom:none;}
+tr:hover td{background:var(--off);}
+.product-thumb{width:50px;height:50px;background:var(--off);border-radius:6px;object-fit:contain;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+.product-thumb img{width:100%;height:100%;object-fit:contain;}
+.badge-tag{display:inline-block;padding:2px 8px;border-radius:2px;font-size:.68rem;font-family:var(--font-head);font-weight:700;letter-spacing:.5px;text-transform:uppercase;}
+.badge-hot{background:#fff0ef;color:var(--accent);}
+.badge-new{background:#f0f0f0;color:#333;}
+.badge-limited{background:#fdf5e0;color:#8b6914;}
+.badge-sale{background:#eef4f0;color:var(--green);}
+.action-btns{display:flex;gap:6px;}
+.act-btn{padding:5px 12px;border-radius:3px;font-size:.72rem;font-family:var(--font-head);font-weight:700;cursor:pointer;border:none;transition:all .2s;}
+.act-edit{background:var(--off);color:var(--black);}
+.act-edit:hover{background:var(--black);color:#fff;}
+.act-del{background:#fff0ef;color:var(--accent);}
+.act-del:hover{background:var(--accent);color:#fff;}
+
+/* ── PRODUCT FORM / MODAL ── */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:800;display:none;align-items:flex-start;justify-content:center;padding:2rem;overflow-y:auto;}
+.modal-overlay.open{display:flex;}
+.form-modal{background:#fff;border-radius:10px;width:100%;max-width:700px;margin:auto;}
+.form-modal-head{display:flex;align-items:center;justify-content:space-between;padding:1.2rem 1.5rem;border-bottom:1px solid var(--border);}
+.form-modal-head h3{font-family:var(--font-head);font-size:1rem;font-weight:700;}
+.form-modal-close{background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--muted);}
+.form-modal-body{padding:1.5rem;}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;}
+.form-field{display:flex;flex-direction:column;gap:4px;margin-bottom:.9rem;}
+.form-field.full{grid-column:1/-1;}
+.form-field label{font-size:.72rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);}
+.form-field input,.form-field select,.form-field textarea{border:1px solid var(--border);border-radius:4px;padding:9px 12px;font-family:var(--font-body);font-size:.88rem;outline:none;transition:border-color .2s;}
+.form-field input:focus,.form-field select:focus,.form-field textarea:focus{border-color:var(--black);}
+.form-field textarea{min-height:70px;resize:vertical;}
+.color-preview{display:flex;gap:8px;align-items:center;margin-top:4px;}
+.color-dot{width:28px;height:28px;border-radius:50%;border:2px solid var(--border);}
+.image-upload-area{border:2px dashed var(--border);border-radius:8px;padding:1.5rem;text-align:center;cursor:pointer;transition:border-color .2s;position:relative;display:block;}
+.image-upload-area:hover{border-color:var(--black);}
+.image-upload-area input[type="file"]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;}
+.image-upload-area p{font-size:.82rem;color:var(--muted);}
+.image-upload-area .up-icon{font-size:2rem;margin-bottom:.5rem;}
+.img-preview{max-width:200px;max-height:200px;object-fit:contain;border-radius:6px;margin-top:.5rem;}
+.form-footer{display:flex;justify-content:flex-end;gap:.8rem;padding-top:1rem;border-top:1px solid var(--border);margin-top:.5rem;}
+.sizes-checkboxes{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;}
+.sz-check{display:none;}
+.sz-check-label{border:1px solid var(--border);border-radius:3px;padding:4px 10px;font-size:.78rem;font-family:var(--font-head);font-weight:600;cursor:pointer;transition:all .2s;}
+.sz-check:checked+.sz-check-label{background:var(--black);color:#fff;border-color:var(--black);}
+
+/* ── SETTINGS PANEL ── */
+.settings-section{background:#fff;border-radius:8px;border:1px solid var(--border);padding:1.5rem;margin-bottom:1.5rem;}
+.settings-section h3{font-family:var(--font-head);font-size:.9rem;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:1.2rem;padding-bottom:.8rem;border-bottom:1px solid var(--border);}
+.setting-row{display:flex;align-items:center;justify-content:space-between;padding:.7rem 0;border-bottom:1px solid var(--border);}
+.setting-row:last-child{border-bottom:none;}
+.setting-label{font-size:.85rem;font-weight:500;}
+.setting-desc{font-size:.75rem;color:var(--muted);margin-top:2px;}
+.toggle{position:relative;width:44px;height:24px;}
+.toggle input{opacity:0;width:0;height:0;}
+.toggle-slider{position:absolute;inset:0;background:#ccc;border-radius:24px;transition:.3s;cursor:pointer;}
+.toggle-slider::before{content:'';position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.3s;}
+.toggle input:checked+.toggle-slider{background:var(--black);}
+.toggle input:checked+.toggle-slider::before{transform:translateX(20px);}
+
+/* ── TOAST ── */
+.toast{position:fixed;bottom:1.5rem;right:1.5rem;background:var(--black);color:#fff;padding:.8rem 1.4rem;border-radius:6px;font-family:var(--font-head);font-size:.85rem;font-weight:600;z-index:999;transform:translateY(80px);transition:transform .3s;opacity:0;}
+.toast.show{transform:translateY(0);opacity:1;}
+.toast.success{background:var(--green);}
+.toast.error{background:var(--accent);}
+
+/* ── UPLOAD PROGRESS ── */
+.upload-progress{height:4px;background:var(--border);border-radius:2px;margin-top:8px;display:none;}
+.upload-progress-bar{height:100%;background:var(--black);border-radius:2px;transition:width .3s;width:0;}
+
+/* ── CATEGORY EDITOR ── */
+.cat-editor-row{display:grid;grid-template-columns:80px 1fr auto auto;gap:.8rem;align-items:center;background:var(--off);border-radius:8px;padding:.7rem;}
+.cat-editor-thumb{width:80px;height:60px;border-radius:6px;object-fit:cover;background:#e5e5e3;display:flex;align-items:center;justify-content:center;font-size:1.4rem;cursor:pointer;position:relative;overflow:hidden;border:2px dashed var(--border);transition:border-color .2s;}
+.cat-editor-thumb:hover{border-color:var(--black);}
+.cat-editor-thumb img{width:100%;height:100%;object-fit:cover;}
+.cat-editor-thumb .thumb-overlay{position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .2s;color:#fff;font-size:.7rem;font-family:var(--font-head);font-weight:700;}
+.cat-editor-thumb:hover .thumb-overlay{opacity:1;}
+.cat-editor-inputs{display:flex;flex-direction:column;gap:5px;}
+.cat-editor-inputs input{border:1px solid var(--border);border-radius:4px;padding:6px 10px;font-size:.82rem;outline:none;font-family:var(--font-body);}
+.cat-editor-inputs input:focus{border-color:var(--black);}
+.cat-editor-actions{display:flex;flex-direction:column;gap:5px;}
+
+/* ── CROP MODAL ── */
+.crop-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:900;display:none;align-items:center;justify-content:center;}
+.crop-overlay.open{display:flex;}
+.crop-modal{background:#fff;border-radius:10px;padding:1.5rem;max-width:560px;width:90%;}
+.crop-modal h3{font-family:var(--font-head);font-size:1rem;font-weight:700;margin-bottom:1rem;}
+.crop-canvas-wrap{position:relative;width:100%;background:#111;border-radius:6px;overflow:hidden;margin-bottom:1rem;cursor:move;user-select:none;}
+.crop-canvas-wrap canvas{display:block;max-width:100%;}
+.crop-frame{position:absolute;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.5);pointer-events:none;}
+.crop-controls{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;align-items:center;}
+.crop-controls label{font-size:.75rem;font-family:var(--font-head);font-weight:600;color:var(--muted);}
+.crop-ratio-btn{padding:4px 12px;border:1px solid var(--border);border-radius:4px;font-size:.75rem;font-family:var(--font-head);font-weight:600;cursor:pointer;background:#fff;transition:all .2s;}
+.crop-ratio-btn.active,.crop-ratio-btn:hover{background:var(--black);color:#fff;border-color:var(--black);}
+.crop-footer{display:flex;gap:.6rem;justify-content:flex-end;}
+
+/* ── SUB-SECTION PILL SELECTOR ── */
+.subsection-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;}
+.subsection-pill{display:flex;align-items:center;gap:5px;padding:6px 14px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--font-head);font-size:.75rem;font-weight:600;cursor:pointer;background:#fff;transition:all .15s;user-select:none;}
+.subsection-pill:hover{border-color:var(--black);background:var(--off);}
+.subsection-pill.selected{background:var(--black);color:#fff;border-color:var(--black);}
+.subsection-pill .pill-check{width:13px;height:13px;border-radius:3px;border:1.5px solid currentColor;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:.55rem;}
+
+/* ── ORDER STATUS BADGES ── */
+.order-badge{display:inline-block;padding:3px 10px;border-radius:3px;font-size:.68rem;font-family:var(--font-head);font-weight:700;letter-spacing:.5px;text-transform:uppercase;}
+.order-badge.processing{background:#fff0ef;color:var(--accent);}
+.order-badge.packed{background:#fff8e1;color:#b8860b;}
+.order-badge.shipped{background:#e8f0fe;color:#1a56db;}
+.order-badge.delivered{background:#eef4f0;color:var(--green);}
+.status-btn{padding:5px 12px;border-radius:3px;font-size:.72rem;font-family:var(--font-head);font-weight:700;cursor:pointer;border:none;transition:all .2s;margin-right:4px;}
+.status-btn.pack{background:#fff8e1;color:#b8860b;}
+.status-btn.pack:hover{background:#b8860b;color:#fff;}
+.status-btn.ship{background:#e8f0fe;color:#1a56db;}
+.status-btn.ship:hover{background:#1a56db;color:#fff;}
+.status-btn.deliver{background:#eef4f0;color:var(--green);}
+.status-btn.deliver:hover{background:var(--green);color:#fff;}
+.order-items-list{list-style:none;padding:0;margin:.5rem 0;}
+.order-items-list li{font-size:.82rem;padding:.3rem 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;}
+.order-items-list li:last-child{border-bottom:none;}
+.drag-handle{cursor:grab;color:#aaa;font-size:1.1rem;padding:0 4px;user-select:none;display:none;}
+.drag-handle:active{cursor:grabbing;}
+tr.dragging{opacity:.4;background:var(--off)!important;}
+tr.drag-over{border-top:2px solid var(--accent);}
+tr.reorder-mode .drag-handle{display:inline-block;}
+
+/* ── LETTER COLOR PICKERS ── */
+.letter-slot{display:flex;flex-direction:column;align-items:center;gap:4px;}
+.letter-preview{font-family:'Syne',sans-serif;font-size:1.6rem;font-weight:800;line-height:normal;overflow:visible;cursor:pointer;padding:4px 4px 8px 4px;border-radius:3px;transition:background .15s;display:inline-block;}
+.letter-preview:hover{background:rgba(0,0,0,.06);}
+.letter-color-input{width:32px;height:22px;border:1px solid var(--border);border-radius:3px;cursor:pointer;padding:1px;}
+</style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="loginScreen">
+  <div class="login-box">
+    <div class="login-logo" id="adminLoginLogo">drip<span>ster</span></div>
+    <p class="login-sub">Admin Panel — Owner Access Only</p>
+    <div class="login-field">
+      <label>Email</label>
+      <input type="email" id="loginEmail" placeholder="admin@dripster.com.bd" onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+    <div class="login-field">
+      <label>Password</label>
+      <input type="password" id="loginPassword" placeholder="••••••••" onkeydown="if(event.key==='Enter')doLogin()">
+    </div>
+    <button class="login-btn" onclick="doLogin()" id="loginBtn">Sign In →</button>
+    <div class="login-error" id="loginError"></div>
+  </div>
+</div>
+
+<!-- ADMIN APP -->
+<div id="adminApp">
+  <div class="admin-topbar">
+    <div class="admin-topbar-logo" id="adminTopbarLogo">drip<span>ster</span> <span style="font-size:.7rem;color:#555;font-weight:400;letter-spacing:1px"> ADMIN</span></div>
+    <div class="admin-topbar-right">
+      <span id="adminEmail"></span>
+      <button class="topbar-btn accent" onclick="window.open('index.html','_blank')">View Store ↗</button>
+      <button class="topbar-btn" onclick="doLogout()">Sign Out</button>
+    </div>
+  </div>
+
+  <div class="admin-body">
+    <!-- SIDEBAR -->
+    <aside class="admin-sidebar">
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">Main</div>
+        <div class="sidebar-item active" onclick="showPanel('dashboard',this)"><span>📊</span> Dashboard</div>
+        <div class="sidebar-item" onclick="showPanel('products',this)"><span>👟</span> Products</div>
+        <div class="sidebar-item" onclick="showPanel('orders',this)"><span>📦</span> Orders</div>
+      </div>
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">Store</div>
+        <div class="sidebar-item" onclick="showPanel('banner',this)"><span>🖼️</span> Hero Banner</div>
+        <div class="sidebar-item" onclick="showPanel('logo',this)"><span>🏷️</span> Website Logo</div>
+        <div class="sidebar-item" onclick="showPanel('categories',this)"><span>📂</span> Categories</div>
+        <div class="sidebar-item" onclick="showPanel('settings',this)"><span>⚙️</span> Settings</div>
+      </div>
+    </aside>
+
+    <!-- CONTENT -->
+    <div class="admin-content">
+
+      <!-- DASHBOARD -->
+      <div class="panel active" id="panel-dashboard">
+        <div class="panel-header">
+          <h2 class="panel-title">Dashboard</h2>
+          <button class="btn btn-black" onclick="showPanel('products',document.querySelector('.sidebar-item:nth-child(2)'))">+ Add Product</button>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-label">Total Products</div><div class="stat-value" id="statProducts">—</div><div class="stat-delta">Live from Firebase</div></div>
+          <div class="stat-card"><div class="stat-label">Total Orders</div><div class="stat-value">—</div><div class="stat-delta">Coming soon</div></div>
+          <div class="stat-card"><div class="stat-label">Revenue (BDT)</div><div class="stat-value">—</div><div class="stat-delta">Coming soon</div></div>
+          <div class="stat-card"><div class="stat-label">Store Status</div><div class="stat-value" style="font-size:1.2rem;color:var(--green)">🟢 Live</div><div class="stat-delta">Public store is live</div></div>
+        </div>
+        <div class="table-wrap">
+          <div style="padding:1.2rem;border-bottom:1px solid var(--border);font-family:var(--font-head);font-size:.85rem;font-weight:700;">Recent Products</div>
+          <div id="dashboardProductList" style="padding:.5rem 0;"></div>
+        </div>
+      </div>
+
+      <!-- PRODUCTS -->
+      <div class="panel" id="panel-products">
+        <div class="panel-header">
+          <h2 class="panel-title">Products</h2>
+          <div style="display:flex;gap:.6rem;">
+            <button class="btn btn-outline" id="reorderToggleBtn" onclick="toggleReorderMode()" title="Drag products to change their display order in the store">⠿ Reorder Display</button>
+            <button class="btn btn-black" onclick="openProductForm()">+ Add New Product</button>
+          </div>
+        </div>
+        <!-- Drag-reorder banner (shown in reorder mode) -->
+        <div id="reorderBanner" style="display:none;background:#fff8e1;border:1.5px solid #f0c040;border-radius:6px;padding:.7rem 1rem;margin-bottom:1rem;font-size:.82rem;font-family:var(--font-head);font-weight:600;display:none;align-items:center;gap:.6rem;">
+          <span>⠿</span> <span>Drag rows to reorder. Products at the top will appear first in your store.</span>
+          <button onclick="saveProductOrder()" style="margin-left:auto;background:#111;color:#fff;border:none;border-radius:4px;padding:5px 14px;font-family:var(--font-head);font-size:.75rem;font-weight:700;cursor:pointer;letter-spacing:.5px;">💾 Save Order</button>
+          <button onclick="toggleReorderMode()" style="background:none;border:1.5px solid #ddd;border-radius:4px;padding:5px 12px;font-family:var(--font-head);font-size:.75rem;font-weight:600;cursor:pointer;">Cancel</button>
+        </div>
+        <div class="table-wrap">
+          <div class="table-toolbar">
+            <input type="text" class="table-search" placeholder="Search products..." oninput="filterTable(this.value)">
+            <select style="border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-family:var(--font-body);font-size:.82rem;outline:none;" onchange="filterTableType(this.value)">
+              <option value="">All Types</option>
+              <option value="high">High</option>
+              <option value="mid">Mid</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+          <table id="productsTable">
+            <thead><tr><th id="dragHandleHeader" style="width:36px;display:none;"></th><th>Image</th><th>Name</th><th>Colorway</th><th>Price (BDT)</th><th>Type</th><th>Badge</th><th>Sizes</th><th>Actions</th></tr></thead>
+            <tbody id="productsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ORDERS -->
+      <div class="panel" id="panel-orders">
+        <div class="panel-header">
+          <h2 class="panel-title">Orders</h2>
+          <div style="display:flex;gap:.6rem;align-items:center;">
+            <select id="orderStatusFilter" onchange="renderOrdersPanel()" style="border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-family:var(--font-body);font-size:.82rem;outline:none;">
+              <option value="">All Orders</option>
+              <option value="processing">Processing</option>
+              <option value="packed">Packed</option>
+              <option value="shipped">Shipped</option>
+              <option value="delivered">Delivered</option>
+            </select>
+            <button class="btn btn-outline" onclick="renderOrdersPanel()">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="ordersTable" style="width:100%;border-collapse:collapse;">
+            <thead>
+              <tr>
+                <th>Order #</th>
+                <th>Customer</th>
+                <th>Contact</th>
+                <th>Items</th>
+                <th>Total</th>
+                <th>Date</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ordersTableBody"></tbody>
+          </table>
+          <div id="ordersEmpty" style="display:none;padding:3rem;text-align:center;color:var(--muted);">
+            <div style="font-size:2.5rem;margin-bottom:.8rem;">📦</div>
+            <p style="font-family:var(--font-head);font-weight:600;margin-bottom:.4rem;">No orders yet</p>
+            <p style="font-size:.85rem;">Orders placed by customers will appear here.</p>
+          </div>
+        </div>
+      </div>
+
+
+      <!-- BANNER -->
+      <div class="panel" id="panel-banner">
+        <div class="panel-header"><h2 class="panel-title">Hero Banner</h2></div>
+
+        <!-- TABS -->
+        <div style="display:flex;gap:0;margin-bottom:1.5rem;border-bottom:2px solid var(--border);">
+          <button class="tab-btn active" id="tabBg" onclick="switchBannerTab('bg',this)" style="background:none;border:none;padding:.7rem 1.4rem;font-family:var(--font-head);font-size:.8rem;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;border-bottom:2px solid var(--black);margin-bottom:-2px;color:var(--black);">Background</button>
+          <button class="tab-btn" id="tabText" onclick="switchBannerTab('text',this)" style="background:none;border:none;padding:.7rem 1.4rem;font-family:var(--font-head);font-size:.8rem;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;color:var(--muted);">Text & Colors</button>
+        </div>
+
+        <!-- BG TAB -->
+        <div id="bannerTabBg">
+          <div class="settings-section">
+            <h3>Background Image</h3>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Upload a photo or paste a URL. Recommended size: 1440×300px.</p>
+            <label for="bannerImgFile" class="image-upload-area" id="bannerUploadArea" style="margin-bottom:.8rem;">
+              <input type="file" id="bannerImgFile" accept="image/*" onchange="previewBannerImg(this)">
+              <div class="up-icon" id="bannerUpIcon">🖼️</div>
+              <p id="bannerUpText">Click to upload banner image<br><span style="font-size:.72rem;color:#aaa">JPG, PNG, WEBP — 1440×300px recommended</span></p>
+              <img id="bannerImgPreview" style="display:none;max-width:100%;max-height:140px;object-fit:cover;border-radius:4px;margin-top:.5rem;">
+            </label>
+            <div class="upload-progress" id="bannerUploadProgress"><div class="upload-progress-bar" id="bannerUploadBar"></div></div>
+            <div class="form-field" style="margin-top:.8rem;"><label>Or paste image URL</label><input type="url" id="bannerImgUrl" placeholder="https://..." oninput="updateBannerPreview()"></div>
+            <div class="form-field">
+              <label>Dark overlay strength</label>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <input type="range" id="bannerOverlayStrength" min="0" max="90" value="55" style="flex:1;" oninput="document.getElementById('overlayVal').textContent=this.value+'%';updateBannerPreview()">
+                <span id="overlayVal" style="font-size:.82rem;font-weight:600;min-width:36px;">55%</span>
+              </div>
+              <p style="font-size:.72rem;color:var(--muted);margin-top:4px;">Higher = darker overlay so text is more readable</p>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3>Or use gradient background</h3>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:.8rem;">Used when no image is set.</p>
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <div><input type="color" id="bgGrad1" value="#111111" style="width:44px;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;" oninput="updateBannerPreview()"><div style="font-size:.65rem;color:var(--muted);margin-top:2px;text-align:center">Start</div></div>
+              <div><input type="color" id="bgGrad2" value="#1a1a1a" style="width:44px;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;" oninput="updateBannerPreview()"><div style="font-size:.65rem;color:var(--muted);margin-top:2px;text-align:center">Mid</div></div>
+              <div><input type="color" id="bgGrad3" value="#2a0a0a" style="width:44px;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;" oninput="updateBannerPreview()"><div style="font-size:.65rem;color:var(--muted);margin-top:2px;text-align:center">End</div></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-left:.5rem;">
+                <button onclick="setGradPreset('#111','#1a1a1a','#2a0a0a')" style="padding:4px 10px;border:1px solid var(--border);border-radius:4px;font-size:.72rem;cursor:pointer;background:#111;color:#fff;">Dark</button>
+                <button onclick="setGradPreset('#c8102e','#8b0000','#3a0000')" style="padding:4px 10px;border:1px solid var(--border);border-radius:4px;font-size:.72rem;cursor:pointer;background:#c8102e;color:#fff;">Red</button>
+                <button onclick="setGradPreset('#0a0a2e','#1a1a4e','#0a2a1a')" style="padding:4px 10px;border:1px solid var(--border);border-radius:4px;font-size:.72rem;cursor:pointer;background:#0a0a2e;color:#fff;">Navy</button>
+                <button onclick="setGradPreset('#1a1a1a','#2a2a2a','#111')" style="padding:4px 10px;border:1px solid var(--border);border-radius:4px;font-size:.72rem;cursor:pointer;background:#333;color:#fff;">Charcoal</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TEXT TAB -->
+        <div id="bannerTabText" style="display:none;">
+          <div class="settings-section">
+            <h3>Pill Badge</h3>
+            <div class="form-grid">
+              <div class="form-field"><label>Pill Text</label><input type="text" id="bannerPill" value="New Season · 2026" oninput="updateBannerPreview()"></div>
+              <div class="form-field"><label>Pill Color</label><input type="color" id="bannerPillColor" value="#e63322" style="width:100%;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;" oninput="updateBannerPreview()"></div>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3>Headline</h3>
+            <div class="form-grid">
+              <div class="form-field"><label>Headline Text</label><input type="text" id="bannerHeadline" value="Air Jordan 1" oninput="updateBannerPreview()"></div>
+              <div class="form-field"><label>Headline Color</label><input type="color" id="bannerHeadlineColor" value="#ffffff" style="width:100%;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;" oninput="updateBannerPreview()"></div>
+              <div class="form-field full"><label>Headline Font</label>
+                <select id="bannerHeadlineFont" onchange="updateBannerPreview()">
+                  <option value="Syne">Syne (current)</option>
+                  <option value="Bebas Neue">Bebas Neue</option>
+                  <option value="Oswald">Oswald</option>
+                  <option value="Montserrat">Montserrat</option>
+                  <option value="Playfair Display">Playfair Display</option>
+                  <option value="Raleway">Raleway</option>
+                  <option value="Anton">Anton</option>
+                  <option value="Barlow Condensed">Barlow Condensed</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="settings-section">
+            <h3>Subtext</h3>
+            <div class="form-grid">
+              <div class="form-field full"><label>Subtext</label><textarea id="bannerSubtext" rows="2" oninput="updateBannerPreview()">Born on the court. Built for the streets. Every colorway authenticated and delivered across Bangladesh.</textarea></div>
+              <div class="form-field"><label>Subtext Color</label><input type="color" id="bannerSubtextColor" value="#888888" style="width:100%;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;" oninput="updateBannerPreview()"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- LIVE PREVIEW -->
+        <div class="settings-section">
+          <h3>Live Preview</h3>
+          <div id="bannerPreviewBox" style="border-radius:8px;padding:2rem 2.5rem;background:linear-gradient(120deg,#111,#2a0a0a);min-height:120px;transition:all .3s;">
+            <div id="prevPill" style="background:#e63322;color:#fff;font-size:.7rem;font-family:'Syne',sans-serif;font-weight:700;letter-spacing:1px;text-transform:uppercase;padding:4px 12px;border-radius:2px;display:inline-block;margin-bottom:.8rem;">New Season · 2026</div>
+            <div id="prevHeadline" style="font-family:'Syne',sans-serif;font-size:1.8rem;font-weight:800;color:#fff;letter-spacing:-1px;margin-bottom:.5rem;">Air Jordan 1</div>
+            <div id="prevSub" style="color:#888;font-size:.85rem;">Born on the court. Built for the streets.</div>
+          </div>
+        </div>
+
+        <button class="btn btn-black" onclick="saveBanner()" style="margin-top:.5rem;">💾 Save Banner to Store</button>
+        <button class="btn btn-outline" onclick="resetBanner()" style="margin-top:.5rem;margin-left:.5rem;">Reset to Default</button>
+      </div>
+
+      <!-- LOGO -->
+      <div class="panel" id="panel-logo">
+        <div class="panel-header"><h2 class="panel-title">Website Logo</h2></div>
+
+        <!-- TABS -->
+        <div style="display:flex;gap:0;margin-bottom:1.5rem;border-bottom:2px solid var(--border);">
+          <button class="tab-btn active" id="logoTabStore" onclick="switchLogoTab('store',this)" style="background:none;border:none;padding:.7rem 1.4rem;font-family:var(--font-head);font-size:.8rem;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;border-bottom:2px solid var(--black);margin-bottom:-2px;color:var(--black);">Store Logo</button>
+          <button class="tab-btn" id="logoTabAdmin" onclick="switchLogoTab('admin',this)" style="background:none;border:none;padding:.7rem 1.4rem;font-family:var(--font-head);font-size:.8rem;font-weight:700;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;color:var(--muted);">Admin Logo</button>
+        </div>
+
+        <!-- STORE LOGO TAB -->
+        <div id="logoTabStoreContent">
+          <div class="settings-section">
+            <h3>Store Logo Image</h3>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Shown in your public store navigation. PNG with transparent background recommended.</p>
+            <label for="storeLogoImgFile" class="image-upload-area" id="storeLogoUploadArea">
+              <input type="file" id="storeLogoImgFile" accept="image/*" onchange="previewLogoImg(this,'storeLogoImgPreview','storeLogoUpIcon','storeLogoUpText')">
+              <div class="up-icon" id="storeLogoUpIcon">🏷️</div>
+              <p id="storeLogoUpText">Click to upload store logo<br><span style="font-size:.72rem;color:#aaa">PNG transparent recommended · height ~40px</span></p>
+              <img id="storeLogoImgPreview" style="display:none;max-height:80px;object-fit:contain;margin-top:.5rem;">
+            </label>
+            <div class="upload-progress" id="storeLogoUploadProgress"><div class="upload-progress-bar" id="storeLogoUploadBar"></div></div>
+            <div class="form-field" style="margin-top:.8rem;"><label>Or paste image URL</label><input type="url" id="storeLogoImgUrl" placeholder="https://..."></div>
+            <div style="display:flex;gap:.8rem;margin-top:.8rem;">
+              <button class="btn btn-black" onclick="saveLogoImage('store')">💾 Save Store Logo Image</button>
+              <button class="btn btn-outline" onclick="clearLogoImage('store')">✕ Remove</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3>Store Text Logo</h3>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Used when no image is set. Click each letter to change its colour.</p>
+            <div class="form-grid" style="margin-bottom:1rem;">
+              <div class="form-field"><label>Logo Text</label><input type="text" id="logoFullText" value="dripster" oninput="buildLetterColorPickers()" placeholder="e.g. dripster" style="font-family:'Syne',sans-serif;font-size:1.1rem;font-weight:700;letter-spacing:-0.5px;"></div>
+              <div class="form-field"><label>Font Size</label>
+                <select id="logoSize" onchange="updateLogoPreview()">
+                  <option value="1.3">Small</option><option value="1.5" selected>Medium</option><option value="1.8">Large</option><option value="2.2">Extra Large</option>
+                </select>
+              </div>
+              <div class="form-field"><label>Font</label>
+                <select id="logoFont" onchange="updateLogoPreview()">
+                  <option value="Syne">Syne</option><option value="Bebas Neue">Bebas Neue</option><option value="Oswald">Oswald</option><option value="Montserrat">Montserrat</option><option value="Raleway">Raleway</option><option value="Anton">Anton</option><option value="Righteous">Righteous</option><option value="Barlow Condensed">Barlow Condensed</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-bottom:1rem;">
+              <label style="font-size:.72rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);display:block;margin-bottom:.5rem;">Per-letter colours</label>
+              <div id="letterColorPickers" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;"></div>
+            </div>
+            <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;">
+              <button onclick="applyColorToGroup('all','#111111')" style="padding:5px 12px;border:1px solid #ddd;border-radius:4px;font-size:.75rem;cursor:pointer;background:#111;color:#fff;font-family:var(--font-head);font-weight:600;">All Black</button>
+              <button onclick="applyColorToGroup('all','#e63322')" style="padding:5px 12px;border:1px solid #ddd;border-radius:4px;font-size:.75rem;cursor:pointer;background:#e63322;color:#fff;font-family:var(--font-head);font-weight:600;">All Red</button>
+              <button onclick="applyColorToGroup('all','#1a3a9e')" style="padding:5px 12px;border:1px solid #ddd;border-radius:4px;font-size:.75rem;cursor:pointer;background:#1a3a9e;color:#fff;font-family:var(--font-head);font-weight:600;">All Blue</button>
+              <button onclick="applyColorToGroup('odd','#111111','#e63322')" style="padding:5px 12px;border:1px solid #ddd;border-radius:4px;font-size:.75rem;cursor:pointer;background:linear-gradient(90deg,#111 50%,#e63322 50%);color:#fff;font-family:var(--font-head);font-weight:600;">Alternating</button>
+              <button onclick="applyColorToGroup('reset')" style="padding:5px 12px;border:1px solid #ddd;border-radius:4px;font-size:.75rem;cursor:pointer;background:#fff;font-family:var(--font-head);font-weight:600;">Reset</button>
+            </div>
+            <input type="hidden" id="logo1Text"><input type="hidden" id="logo2Text">
+            <input type="hidden" id="logo1Color" value="#111111"><input type="hidden" id="logo2Color" value="#e63322">
+            <div style="background:var(--off);border-radius:8px;padding:1.2rem 1.5rem;margin-top:.5rem;display:flex;align-items:center;justify-content:space-between;">
+              <div id="logoPreviewText" style="font-family:'Syne',sans-serif;font-size:1.5rem;font-weight:800;letter-spacing:-1px;line-height:normal;overflow:visible;padding-bottom:6px;"></div>
+              <span style="font-size:.75rem;color:var(--muted);">Store Preview</span>
+            </div>
+            <button class="btn btn-black" onclick="saveLogoText()" style="margin-top:1rem;">💾 Save Store Text Logo</button>
+          </div>
+        </div>
+
+        <!-- ADMIN LOGO TAB -->
+        <div id="logoTabAdminContent" style="display:none;">
+          <div class="settings-section">
+            <h3>Admin Panel Logo Image</h3>
+            <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Shown in the admin topbar and login screen. Separate from the store logo.</p>
+            <label for="adminLogoImgFile" class="image-upload-area">
+              <input type="file" id="adminLogoImgFile" accept="image/*" onchange="previewLogoImg(this,'adminLogoImgPreview','adminLogoUpIcon','adminLogoUpText')">
+              <div class="up-icon" id="adminLogoUpIcon">🏷️</div>
+              <p id="adminLogoUpText">Click to upload admin logo<br><span style="font-size:.72rem;color:#aaa">PNG transparent recommended · height ~28px</span></p>
+              <img id="adminLogoImgPreview" style="display:none;max-height:60px;object-fit:contain;margin-top:.5rem;">
+            </label>
+            <div class="form-field" style="margin-top:.8rem;"><label>Or paste image URL</label><input type="url" id="adminLogoImgUrl" placeholder="https://..."></div>
+            <div style="display:flex;gap:.8rem;margin-top:.8rem;">
+              <button class="btn btn-black" onclick="saveLogoImage('admin')">💾 Save Admin Logo Image</button>
+              <button class="btn btn-outline" onclick="clearLogoImage('admin')">✕ Remove</button>
+            </div>
+            <div style="background:#1a1a1a;border-radius:8px;padding:.8rem 1.2rem;margin-top:1rem;display:flex;align-items:center;gap:1rem;">
+              <div id="adminLogoPreview" style="font-family:'Syne',sans-serif;font-size:1.1rem;font-weight:800;color:#fff;letter-spacing:-1px;">drip<span style="color:#e63322">ster</span></div>
+              <span style="font-size:.72rem;color:#555;">Admin Preview</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CATEGORIES PANEL -->
+      <div class="panel" id="panel-categories">
+        <div class="panel-header">
+          <h2 class="panel-title">Categories</h2>
+          <button class="btn btn-black" onclick="saveAllCategories()">💾 Save All to Store</button>
+        </div>
+
+        <!-- New & Featured -->
+        <div class="settings-section" id="catSection-featured">
+          <h3>New & Featured</h3>
+          <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Edit the cards shown on the New & Featured page. Click image to change it.</p>
+          <div id="featuredCatList" style="display:flex;flex-direction:column;gap:.8rem;"></div>
+          <button class="btn btn-outline" style="margin-top:.8rem;" onclick="addCategoryCard('featured')">+ Add Card</button>
+        </div>
+
+        <!-- Jordan -->
+        <div class="settings-section" id="catSection-jordan">
+          <h3>Jordan Collection</h3>
+          <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Edit the Jordan category cards.</p>
+          <div id="jordanCatList" style="display:flex;flex-direction:column;gap:.8rem;"></div>
+          <button class="btn btn-outline" style="margin-top:.8rem;" onclick="addCategoryCard('jordan')">+ Add Card</button>
+        </div>
+
+        <!-- Women -->
+        <div class="settings-section" id="catSection-women">
+          <h3>Women's</h3>
+          <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Edit the Women's category cards.</p>
+          <div id="womenCatList" style="display:flex;flex-direction:column;gap:.8rem;"></div>
+          <button class="btn btn-outline" style="margin-top:.8rem;" onclick="addCategoryCard('women')">+ Add Card</button>
+        </div>
+
+        <!-- Kids -->
+        <div class="settings-section" id="catSection-kids">
+          <h3>Kids'</h3>
+          <p style="font-size:.82rem;color:var(--muted);margin-bottom:1rem;">Edit the Kids' category cards.</p>
+          <div id="kidsCatList" style="display:flex;flex-direction:column;gap:.8rem;"></div>
+          <button class="btn btn-outline" style="margin-top:.8rem;" onclick="addCategoryCard('kids')">+ Add Card</button>
+        </div>
+      </div>
+
+      <!-- SETTINGS -->
+      <div class="panel" id="panel-settings">
+        <div class="panel-header"><h2 class="panel-title">Settings</h2></div>
+        <div class="settings-section">
+          <h3>Store Information</h3>
+          <div class="form-field"><label>Store Name</label><input type="text" value="Dripster Bangladesh"></div>
+          <div class="form-field"><label>Contact Email</label><input type="email" value="hello@dripster.com.bd"></div>
+          <div class="form-field"><label>WhatsApp Number</label><input type="tel" value="+880 1711 000000"></div>
+          <div class="form-field"><label>Free Delivery Threshold (BDT)</label><input type="number" value="2000"></div>
+          <button class="btn btn-black" onclick="showAdminToast('Settings saved!','success')">Save Settings</button>
+        </div>
+        <div class="settings-section">
+          <h3>Store Toggles</h3>
+          <div class="setting-row">
+            <div><div class="setting-label">Store Open</div><div class="setting-desc">Toggle to close store for maintenance</div></div>
+            <label class="toggle"><input type="checkbox" checked><div class="toggle-slider"></div></label>
+          </div>
+          <div class="setting-row">
+            <div><div class="setting-label">Cash on Delivery</div><div class="setting-desc">Allow COD payments</div></div>
+            <label class="toggle"><input type="checkbox" checked><div class="toggle-slider"></div></label>
+          </div>
+          <div class="setting-row">
+            <div><div class="setting-label">Sale Badge</div><div class="setting-desc">Show sale badges on discounted products</div></div>
+            <label class="toggle"><input type="checkbox" checked><div class="toggle-slider"></div></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>Admin Account</h3>
+          <div class="form-field"><label>Admin Email</label><input type="email" id="adminEmailInput" placeholder="admin@dripster.com.bd"></div>
+          <div class="form-field"><label>New Password</label><input type="password" placeholder="Leave blank to keep current"></div>
+          <button class="btn btn-outline" onclick="showAdminToast('Account update — use Firebase Console','success')">Update Account</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- PRODUCT FORM MODAL -->
+<div class="modal-overlay" id="productFormOverlay" onclick="closeFormOnBg(event)">
+  <div class="form-modal">
+    <div class="form-modal-head">
+      <h3 id="formTitle">Add New Product</h3>
+      <button class="form-modal-close" onclick="closeProductForm()">✕</button>
+    </div>
+    <div class="form-modal-body">
+      <input type="hidden" id="editFirestoreId">
+      <div class="form-grid">
+        <div class="form-field full">
+          <label>Product Name</label>
+          <input type="text" id="fName" placeholder="Air Jordan 1 Retro High OG">
+        </div>
+        <div class="form-field">
+          <label>Colorway (Short Name)</label>
+          <input type="text" id="fColorway" placeholder="Chicago">
+        </div>
+        <div class="form-field">
+          <label>Sub-title</label>
+          <input type="text" id="fSub" placeholder="Chicago · Men's Shoe">
+        </div>
+        <div class="form-field">
+          <label>Price (BDT)</label>
+          <input type="number" id="fPrice" placeholder="14500">
+        </div>
+        <div class="form-field">
+          <label>Original Price (BDT) — optional for discount</label>
+          <input type="number" id="fOriginalPrice" placeholder="Leave blank if no discount">
+        </div>
+        <div class="form-field">
+          <label>Silhouette / Style</label>
+          <select id="fType">
+            <option value="low">Jordan 1 Low</option>
+            <option value="high">Jordan 1 High</option>
+            <option value="mid">Jordan 1 Mid</option>
+            <option value="jordan4">Jordan 4</option>
+            <option value="jordan11">Jordan 11</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label>Section</label>
+          <select id="fSection" onchange="onSectionChange(this.value)">
+            <option value="men">Men</option>
+            <option value="featured">New & Featured</option>
+            <option value="women">Women</option>
+            <option value="kids">Kids</option>
+          </select>
+        </div>
+        <!-- Sub-section pills — full width, only visible when section has sub-cats -->
+        <div class="form-field full" id="fSubCatWrap" style="display:none;">
+          <label id="fSubCatLabel">Sub-section</label>
+          <div class="subsection-pills" id="fSubCatPills"></div>
+          <input type="hidden" id="fSubCat">
+        </div>
+        <!-- Badge hidden — auto-derived from sub-section selection -->
+        <select id="fBadge" style="display:none;"><option value="new">New</option><option value="hot">Hot</option><option value="limited">Limited</option><option value="sale">Sale</option></select>
+
+        <div class="form-field full">
+          <label>Colors (hex codes — Main / Panel / Swoosh)</label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <div><input type="color" id="fColor1" value="#c8102e" style="width:44px;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px;"><div style="font-size:.65rem;color:var(--muted);margin-top:2px;text-align:center">Main</div></div>
+            <div><input type="color" id="fColor2" value="#f5f3ee" style="width:44px;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px;"><div style="font-size:.65rem;color:var(--muted);margin-top:2px;text-align:center">Panel</div></div>
+            <div><input type="color" id="fColor3" value="#111111" style="width:44px;height:36px;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px;"><div style="font-size:.65rem;color:var(--muted);margin-top:2px;text-align:center">Swoosh</div></div>
+            <div style="flex:1"><input type="text" id="fBg" value="#FFFFFF" placeholder="Card background e.g. #FFFFFF" style="border:1px solid var(--border);border-radius:4px;padding:9px 12px;font-size:.85rem;width:100%;outline:none;"><div style="font-size:.65rem;color:var(--muted);margin-top:2px">Card Background</div></div>
+          </div>
+        </div>
+
+        <div class="form-field full">
+          <label>Available Sizes (EU)</label>
+<div class="sizes-checkboxes">
+  <input type="checkbox" class="sz-check" id="sz39" value="39"><label class="sz-check-label" for="sz39">39</label>
+  <input type="checkbox" class="sz-check" id="sz40" value="40"><label class="sz-check-label" for="sz40">40</label>
+  <input type="checkbox" class="sz-check" id="sz41" value="41" checked><label class="sz-check-label" for="sz41">41</label>
+  <input type="checkbox" class="sz-check" id="sz42" value="42" checked><label class="sz-check-label" for="sz42">42</label>
+  <input type="checkbox" class="sz-check" id="sz43" value="43" checked><label class="sz-check-label" for="sz43">43</label>
+  <input type="checkbox" class="sz-check" id="sz44" value="44" checked><label class="sz-check-label" for="sz44">44</label>
+  <input type="checkbox" class="sz-check" id="sz45" value="45"><label class="sz-check-label" for="sz45">45</label>
+</div>
+
+<div class="form-field full">
+  <label>Sold Out Sizes (EU) — optional</label>
+  <div class="sizes-checkboxes">
+    <input type="checkbox" class="sz-check" id="sold39" value="39"><label class="sz-check-label" for="sold39">39</label>
+    <input type="checkbox" class="sz-check" id="sold40" value="40"><label class="sz-check-label" for="sold40">40</label>
+    <input type="checkbox" class="sz-check" id="sold41" value="41"><label class="sz-check-label" for="sold41">41</label>
+    <input type="checkbox" class="sz-check" id="sold42" value="42"><label class="sz-check-label" for="sold42">42</label>
+    <input type="checkbox" class="sz-check" id="sold43" value="43"><label class="sz-check-label" for="sold43">43</label>
+    <input type="checkbox" class="sz-check" id="sold44" value="44"><label class="sz-check-label" for="sold44">44</label>
+    <input type="checkbox" class="sz-check" id="sold45" value="45"><label class="sz-check-label" for="sold45">45</label>
+  </div>
+</div>
+
+        <div class="form-field full">
+          <label>Product Images — First image = main display photo</label>
+          <div id="multiImgList" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;min-height:0;"></div>
+          <label for="imageFile" class="image-upload-area" id="uploadArea" style="padding:1rem;">
+            <input type="file" id="imageFile" accept="image/*" multiple onchange="handleMultiImages(this)">
+            <div class="up-icon" id="uploadIcon" style="font-size:1.5rem;">📸</div>
+            <p id="uploadText">Click to add photos (select multiple)<br><span style="font-size:.72rem;color:#aaa">PNG, JPG, WEBP — up to 5MB each</span></p>
+          </label>
+          <div class="upload-progress" id="uploadProgress" style="margin-top:6px;"><div class="upload-progress-bar" id="uploadBar"></div></div>
+          <input type="hidden" id="fImageUrl">
+          <input type="hidden" id="fImageUrls"><!-- comma-separated all URLs -->
+        </div>
+
+        <div class="form-field full">
+          <label>Or paste Image URLs (one per line, first = main photo)</label>
+          <textarea id="fImageUrlInput" rows="3" placeholder="https://example.com/shoe-front.jpg&#10;https://example.com/shoe-side.jpg&#10;https://example.com/shoe-back.jpg" style="border:1px solid var(--border);border-radius:4px;padding:9px 12px;font-family:var(--font-body);font-size:.82rem;width:100%;outline:none;resize:vertical;" oninput="syncUrlsFromTextarea()"></textarea>
+        </div>
+      </div>
+      <div class="form-footer">
+        <button class="btn btn-outline" onclick="closeProductForm()">Cancel</button>
+        <button class="btn btn-black" id="saveProductBtn" onclick="saveProduct()">Save Product →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- DELETE CONFIRM -->
+<div class="modal-overlay" id="deleteOverlay" style="z-index:900;">
+  <div class="form-modal" style="max-width:400px;">
+    <div class="form-modal-head"><h3>Delete Product?</h3><button class="form-modal-close" onclick="closeDelete()">✕</button></div>
+    <div class="form-modal-body">
+      <p style="color:var(--muted);font-size:.88rem;margin-bottom:1.5rem">This will permanently delete the product from your store. This cannot be undone.</p>
+      <div class="form-footer">
+        <button class="btn btn-outline" onclick="closeDelete()">Cancel</button>
+        <button class="btn btn-red" id="confirmDeleteBtn" onclick="executeProductDelete()">Delete Product</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="adminToast"></div>
+
+<!-- CROP MODAL -->
+<div class="crop-overlay" id="cropOverlay">
+  <div class="crop-modal">
+    <h3>Crop Image</h3>
+    <div class="crop-canvas-wrap" id="cropCanvasWrap">
+      <canvas id="cropCanvas"></canvas>
+      <div class="crop-frame" id="cropFrame"></div>
+    </div>
+    <div class="crop-controls">
+      <span style="font-size:.75rem;font-family:var(--font-head);font-weight:600;color:var(--muted);">Aspect Ratio:</span>
+      <button class="crop-ratio-btn active" onclick="setCropRatio(4,3,this)">4:3</button>
+      <button class="crop-ratio-btn" onclick="setCropRatio(1,1,this)">1:1</button>
+      <button class="crop-ratio-btn" onclick="setCropRatio(16,9,this)">16:9</button>
+      <button class="crop-ratio-btn" onclick="setCropRatio(3,2,this)">3:2</button>
+    </div>
+    <div style="font-size:.75rem;color:var(--muted);margin-bottom:.8rem;">Drag the image to reposition · Use ratio buttons to adjust crop shape</div>
+    <div class="crop-footer">
+      <button class="btn btn-outline" onclick="closeCropModal()">Cancel</button>
+      <button class="btn btn-black" onclick="applyCrop()">✓ Apply Crop</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ ALL MODALS AT BODY LEVEL — outside any scroll container ══ -->
+
+<!-- ORDER DETAIL MODAL -->
+<div class="modal-overlay" id="orderDetailOverlay" onclick="if(event.target===this)closeOrderDetail()" style="z-index:850;">
+  <div class="form-modal" style="max-width:560px;">
+    <div class="form-modal-head">
+      <h3 id="orderDetailTitle">Order Details</h3>
+      <button class="form-modal-close" onclick="closeOrderDetail()">✕</button>
+    </div>
+    <div class="form-modal-body" id="orderDetailBody"></div>
+  </div>
+</div>
+
+<!-- ORDER DELETE CONFIRM -->
+<div class="modal-overlay" id="deleteConfirmOverlay" style="z-index:950;">
+  <div class="form-modal" style="max-width:400px;">
+    <div class="form-modal-head">
+      <h3>Delete Order</h3>
+      <button class="form-modal-close" onclick="document.getElementById('deleteConfirmOverlay').classList.remove('open')">✕</button>
+    </div>
+    <div class="form-modal-body">
+      <p style="margin-bottom:1.2rem;font-size:.9rem;">Are you sure you want to delete order <strong id="deleteOrderNum"></strong>? This cannot be undone.</p>
+      <div style="display:flex;gap:.6rem;justify-content:flex-end;">
+        <button class="btn btn-outline" onclick="document.getElementById('deleteConfirmOverlay').classList.remove('open')">Cancel</button>
+        <button class="btn btn-red" id="orderConfirmDeleteBtn" onclick="executeDeleteOrder()">Yes, Delete Order</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let allAdminProducts = [];
+
+// ── AUTH ──
+async function doLogin(){
+  const email=document.getElementById('loginEmail').value;
+  const pass=document.getElementById('loginPassword').value;
+  const btn=document.getElementById('loginBtn');
+  const err=document.getElementById('loginError');
+  if(!email||!pass){err.textContent='Please enter email and password.';return;}
+  btn.textContent='Signing in...';btn.disabled=true;err.textContent='';
+  try{
+    await window.fbLogin(email,pass);
+  }catch(e){
+    err.textContent=e.message;btn.textContent='Sign In →';btn.disabled=false;
+  }
+}
+function doLogout(){if(confirm('Sign out of admin panel?'))window.fbLogout();}
+
+// ── PANELS ──
+function showPanel(name,el){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.sidebar-item').forEach(i=>i.classList.remove('active'));
+  document.getElementById('panel-'+name).classList.add('active');
+  if(el)el.classList.add('active');
+  if(name==='orders') renderOrdersPanel();
+}
+
+// ── ORDERS MANAGEMENT ──
+// Orders are stored in localStorage under key 'dripster_all_orders'
+// When a customer places an order in the store, it gets written there too.
+
+function getAllOrders(){
+  try{
+    return JSON.parse(localStorage.getItem('dripster_all_orders')||'[]');
+  }catch(e){ return []; }
+}
+
+function saveAllOrders(orders){
+  localStorage.setItem('dripster_all_orders', JSON.stringify(orders));
+}
+
+function renderOrdersPanel(){
+  const filterStatus = document.getElementById('orderStatusFilter').value;
+  let orders = getAllOrders();
+  if(filterStatus) orders = orders.filter(o=>o.status===filterStatus);
+  orders.sort((a,b)=> new Date(b.timestamp||0) - new Date(a.timestamp||0));
+
+  const tbody = document.getElementById('ordersTableBody');
+  const empty = document.getElementById('ordersEmpty');
+
+  if(!orders.length){
+    tbody.innerHTML='';
+    empty.style.display='block';
+    return;
+  }
+  empty.style.display='none';
+
+  tbody.innerHTML = orders.map(o=>{
+    const badge = `<span class="order-badge ${o.status||'processing'}">${o.status||'Processing'}</span>`;
+    const itemsSummary = (o.items||[]).map(i=>`${i.colorway||i.name} ×${i.qty}`).join(', ') || '—';
+    const actions = buildOrderActions(o);
+    return `<tr>
+      <td style="font-family:var(--font-head);font-weight:700;font-size:.82rem;">${o.num||'—'}</td>
+      <td style="font-weight:600;font-size:.82rem;">${o.customerName||'—'}</td>
+      <td style="font-size:.78rem;color:var(--muted);">${o.phone||o.email||'—'}</td>
+      <td style="font-size:.78rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${itemsSummary}">${itemsSummary}</td>
+      <td style="font-family:var(--font-head);font-weight:700;">৳${Number(o.total||0).toLocaleString()}</td>
+      <td style="font-size:.78rem;color:var(--muted);">${o.date||'—'}</td>
+      <td>${badge}</td>
+      <td>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          ${actions}
+          <button class="act-btn act-edit" data-num="${o.num}" onclick="viewOrderDetail(this.dataset.num)">View</button>
+          <button class="act-btn act-del" data-num="${o.num}" onclick="var n=this.getAttribute('data-num');if(window.confirm('Delete order '+n+'?')){var o=JSON.parse(localStorage.getItem('dripster_all_orders')||'[]');localStorage.setItem('dripster_all_orders',JSON.stringify(o.filter(function(x){return x.num!==n;})));renderOrdersPanel();showAdminToast('Order deleted.','success');}">Delete</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function buildOrderActions(o){
+  const s = o.status||'processing';
+  const safeNum = o.num.replace(/'/g,"\\'");
+  let html = '';
+  if(s==='processing') html += `<button class="status-btn pack" data-num="${o.num}" data-status="packed" onclick="updateOrderStatus(this.dataset.num,this.dataset.status)">📦 Pack</button>`;
+  if(s==='packed')     html += `<button class="status-btn ship" data-num="${o.num}" data-status="shipped" onclick="updateOrderStatus(this.dataset.num,this.dataset.status)">🚚 Ship</button>`;
+  if(s==='shipped')    html += `<button class="status-btn deliver" data-num="${o.num}" data-status="delivered" onclick="updateOrderStatus(this.dataset.num,this.dataset.status)">✅ Deliver</button>`;
+  if(s==='delivered')  html += `<span style="font-size:.72rem;color:var(--green);font-family:var(--font-head);font-weight:600;">✓ Complete</span>`;
+  return html;
+}
+
+let _pendingDeleteNum = null;
+
+function confirmDeleteOrder(num){
+  _pendingDeleteNum = num;
+  document.getElementById('deleteOrderNum').textContent = num;
+  document.getElementById('deleteConfirmOverlay').classList.add('open');
+}
+
+function executeDeleteOrder(){
+  if(!_pendingDeleteNum) return;
+  const orders = getAllOrders().filter(x=>x.num!==_pendingDeleteNum);
+  saveAllOrders(orders);
+  document.getElementById('deleteConfirmOverlay').classList.remove('open');
+  _pendingDeleteNum = null;
+  renderOrdersPanel();
+  showAdminToast('Order deleted.','success');
+}
+
+function deleteOrder(num){
+  const orders = getAllOrders().filter(x=>x.num!==num);
+  saveAllOrders(orders);
+  renderOrdersPanel();
+  showAdminToast(`Order ${num} deleted.`,'success');
+}
+
+function updateOrderStatus(num, newStatus){
+  const orders = getAllOrders();
+  const o = orders.find(x=>x.num===num);
+  if(!o){ showAdminToast('Order not found','error'); return; }
+  o.status = newStatus;
+  o.updatedAt = new Date().toISOString();
+  saveAllOrders(orders);
+  renderOrdersPanel();
+  showAdminToast(`✅ Order ${num} marked as ${newStatus}`,'success');
+}
+
+function viewOrderDetail(num){
+  const orders = getAllOrders();
+  const o = orders.find(x=>x.num===num);
+  if(!o) return;
+  document.getElementById('orderDetailTitle').textContent = `Order ${o.num}`;
+  const items = (o.items||[]).map(i=>`
+    <li><span>${i.colorway||i.name||'Product'} · Size ${i.size||'—'} ×${i.qty||1}</span><span style="font-family:var(--font-head);font-weight:700;">৳${Number((i.price||0)*(i.qty||1)).toLocaleString()}</span></li>`).join('');
+  const sub = o.total||0;
+  const ship = o.shipping||0;
+  document.getElementById('orderDetailBody').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;">
+      <div>
+        <div style="font-size:.7rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:.3rem;">Customer</div>
+        <div style="font-weight:600;">${o.customerName||'—'}</div>
+        <div style="font-size:.8rem;color:var(--muted);">${o.email||'—'}</div>
+        <div style="font-size:.8rem;color:var(--muted);">${o.phone||'—'}</div>
+      </div>
+      <div>
+        <div style="font-size:.7rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:.3rem;">Delivery Address</div>
+        <div style="font-size:.82rem;">${o.address||'—'}</div>
+        <div style="font-size:.82rem;">${[o.city,o.district].filter(Boolean).join(', ')||'—'}</div>
+      </div>
+    </div>
+    <div style="font-size:.7rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:.4rem;">Items Ordered</div>
+    <ul class="order-items-list">${items||'<li>No items recorded</li>'}</ul>
+    <div style="border-top:1px solid var(--border);padding-top:.8rem;margin-top:.4rem;">
+      <div style="display:flex;justify-content:space-between;font-size:.85rem;margin-bottom:.3rem;"><span>Subtotal</span><span>৳${Number(sub).toLocaleString()}</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:.85rem;margin-bottom:.6rem;"><span>Delivery</span><span>${ship===0?'FREE':'৳'+Number(ship).toLocaleString()}</span></div>
+      <div style="display:flex;justify-content:space-between;font-family:var(--font-head);font-weight:700;font-size:.95rem;"><span>Total</span><span>৳${Number(sub+ship).toLocaleString()}</span></div>
+    </div>
+    <div style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border);">
+      <div style="font-size:.7rem;font-family:var(--font-head);font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:.6rem;">Update Status</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+        <button class="status-btn pack" onclick="updateOrderStatus('${o.num}','processing');closeOrderDetail()" style="padding:7px 16px;">Processing</button>
+        <button class="status-btn pack" onclick="updateOrderStatus('${o.num}','packed');closeOrderDetail()" style="padding:7px 16px;">📦 Packed</button>
+        <button class="status-btn ship" onclick="updateOrderStatus('${o.num}','shipped');closeOrderDetail()" style="padding:7px 16px;">🚚 Shipped</button>
+        <button class="status-btn deliver" onclick="updateOrderStatus('${o.num}','delivered');closeOrderDetail()" style="padding:7px 16px;">✅ Delivered</button>
+      </div>
+    </div>
+    <div style="margin-top:.8rem;font-size:.75rem;color:var(--muted);">Payment: ${o.payment||'—'} · Placed: ${o.date||'—'}</div>`;
+  document.getElementById('orderDetailOverlay').classList.add('open');
+}
+
+function closeOrderDetail(){
+  document.getElementById('orderDetailOverlay').classList.remove('open');
+}
+
+// ── RENDER PRODUCT TABLE ──
+window.renderAdminProducts = function(products){
+  allAdminProducts = products;
+  document.getElementById('statProducts').textContent = products.length;
+  renderTable(products);
+  renderDashboardList(products.slice(0,5));
+};
+
+function renderTable(products){
+  const tbody=document.getElementById('productsTableBody');
+  if(!products.length){tbody.innerHTML=`<tr><td colspan="9" style="text-align:center;padding:3rem;color:var(--muted)">No products yet. Click + Add New Product to get started.</td></tr>`;return;}
+  tbody.innerHTML=products.map((p,idx)=>{
+    const bdgClass={hot:'badge-hot',new:'badge-new',limited:'badge-limited',sale:'badge-sale'}[p.badge]||'badge-new';
+    const imgHtml=p.imageUrl?`<div class="product-thumb"><img src="${p.imageUrl}" alt="${p.name}"></div>`:`<div class="product-thumb" style="font-size:1.2rem">👟</div>`;
+    return`<tr draggable="false" data-id="${p.firestoreId}" data-idx="${idx}" ${reorderMode?'class="reorder-mode"':''}>
+      <td style="display:${reorderMode?'table-cell':'none'};padding:0 8px;"><span class="drag-handle" style="display:${reorderMode?'inline-block':'none'}">⠿⠿</span></td>
+      <td>${imgHtml}</td>
+      <td style="font-weight:600;max-width:200px">${p.name}</td>
+      <td>${p.colorway||'—'}</td>
+      <td style="font-family:'Syne',sans-serif;font-weight:700">৳${Number(p.price).toLocaleString()}</td>
+      <td style="text-transform:capitalize">${p.type||'—'}</td>
+      <td><span class="badge-tag ${bdgClass}">${p.badge||'new'}</span></td>
+      <td style="font-size:.75rem;color:var(--muted)">${(p.sizes||[]).join(', ')||'—'}</td>
+      <td><div class="action-btns"><button class="act-btn act-edit" onclick="editProduct('${p.firestoreId}')">Edit</button><button class="act-btn act-del" data-fid="${p.firestoreId}" onclick="confirmDelete(this.dataset.fid)">Delete</button></div></td>
+    </tr>`;
+  }).join('');
+  if(reorderMode) attachDragListeners();
+}
+
+function toggleReorderMode(){
+  reorderMode = !reorderMode;
+  const btn = document.getElementById('reorderToggleBtn');
+  const banner = document.getElementById('reorderBanner');
+  const hdr = document.getElementById('dragHandleHeader');
+  if(reorderMode){
+    btn.textContent='✕ Exit Reorder';
+    btn.className='btn btn-red';
+    banner.style.display='flex';
+    if(hdr) hdr.style.display='table-cell';
+  } else {
+    btn.textContent='⠿ Reorder Display';
+    btn.className='btn btn-outline';
+    banner.style.display='none';
+    if(hdr) hdr.style.display='none';
+  }
+  renderTable(allAdminProducts);
+}
+
+function attachDragListeners(){
+  const rows = document.querySelectorAll('#productsTableBody tr[data-id]');
+  rows.forEach(row=>{
+    row.setAttribute('draggable','true');
+    row.addEventListener('dragstart',e=>{
+      dragSrc=row;row.classList.add('dragging');
+      e.dataTransfer.effectAllowed='move';
+    });
+    row.addEventListener('dragend',()=>{
+      rows.forEach(r=>r.classList.remove('dragging','drag-over'));
+      dragSrc=null;
+    });
+    row.addEventListener('dragover',e=>{
+      e.preventDefault();e.dataTransfer.dropEffect='move';
+      if(row!==dragSrc){
+        rows.forEach(r=>r.classList.remove('drag-over'));
+        row.classList.add('drag-over');
+      }
+    });
+    row.addEventListener('drop',e=>{
+      e.preventDefault();
+      if(!dragSrc||dragSrc===row)return;
+      const fromId=dragSrc.dataset.id;
+      const toId=row.dataset.id;
+      const fi=allAdminProducts.findIndex(p=>p.firestoreId===fromId);
+      const ti=allAdminProducts.findIndex(p=>p.firestoreId===toId);
+      if(fi<0||ti<0)return;
+      const moved=allAdminProducts.splice(fi,1)[0];
+      allAdminProducts.splice(ti,0,moved);
+      renderTable(allAdminProducts);
+    });
+  });
+}
+
+function saveProductOrder(){
+  const order = allAdminProducts.map(p=>p.firestoreId);
+  localStorage.setItem('dripster_product_order', JSON.stringify(order));
+  if(window.fbSyncConfig) window.fbSyncConfig('product_order', {order});
+  showAdminToast('✅ Display order saved! Your store will show products in this order.','success');
+  toggleReorderMode();
+}
+
+function renderDashboardList(products){
+  const box=document.getElementById('dashboardProductList');
+  if(!products.length){box.innerHTML='<div style="padding:2rem;text-align:center;color:var(--muted);font-size:.85rem">No products yet.</div>';return;}
+  box.innerHTML=products.map(p=>`
+    <div style="display:flex;align-items:center;gap:12px;padding:.7rem 1.2rem;border-bottom:1px solid var(--border);">
+      <div style="width:40px;height:40px;background:var(--off);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;overflow:hidden;flex-shrink:0">${p.imageUrl?`<img src="${p.imageUrl}" style="width:100%;height:100%;object-fit:contain">`:'👟'}</div>
+      <div style="flex:1"><div style="font-weight:600;font-size:.85rem">${p.name}</div><div style="font-size:.75rem;color:var(--muted)">${p.colorway}</div></div>
+      <div style="font-family:'Syne',sans-serif;font-weight:700;font-size:.9rem">৳${Number(p.price).toLocaleString()}</div>
+      <button class="act-btn act-edit" onclick="editProduct('${p.firestoreId}');showPanel('products',document.querySelectorAll('.sidebar-item')[1])">Edit</button>
+    </div>`).join('');
+}
+
+function filterTable(term){
+  const filtered=allAdminProducts.filter(p=>(p.name||'').toLowerCase().includes(term.toLowerCase())||(p.colorway||'').toLowerCase().includes(term.toLowerCase()));
+  renderTable(filtered);
+}
+function filterTableType(type){
+  const filtered=type?allAdminProducts.filter(p=>p.type===type):allAdminProducts;
+  renderTable(filtered);
+}
+
+// ── PRODUCT FORM ──
+// ── SECTION / SUB-CATEGORY LOGIC ──
+// Track selected sub-cats as array
+let selectedSubCats = [];
+
+function getSubCatsForSection(section){
+  // First try live categories from localStorage (so it updates if admin edits Categories panel)
+  try{
+    const saved = JSON.parse(localStorage.getItem('dripster_categories')||'null');
+    if(saved && saved[section] && saved[section].length){
+      return saved[section].map(cat=>({value: cat.filter||cat.id||cat.title, label: cat.title}));
+    }
+  }catch(e){}
+  // Fallback to hardcoded defaults
+  const defaults = {
+    featured:[
+      {value:'new',label:'New Drops'},
+      {value:'exclusive',label:'Exclusive'},
+      {value:'sale',label:'Sale'},
+      {value:'hot',label:'Bestsellers'}
+    ],
+    women:[
+      {value:'women-high',label:'Jordan 1 High W'},
+      {value:'women-low',label:'Jordan 1 Low W'},
+      {value:'women-mid',label:'Jordan 1 Mid W'}
+    ],
+    kids:[
+      {value:'kids-big',label:'Big Kids'},
+      {value:'kids-little',label:'Little Kids'},
+      {value:'kids-toddler',label:'Toddlers'}
+    ]
+  };
+  return defaults[section] || [];
+}
+
+function onSectionChange(section){
+  selectedSubCats = [];
+  const wrap = document.getElementById('fSubCatWrap');
+  const lbl  = document.getElementById('fSubCatLabel');
+  const pills = document.getElementById('fSubCatPills');
+  const subs = getSubCatsForSection(section);
+
+  if(subs.length){
+    const labels = {featured:'New & Featured — Sub-section', women:"Women's — Sub-section", kids:"Kids' — Sub-section"};
+    lbl.textContent = labels[section] || 'Sub-section';
+    renderSubCatPills(subs);
+    wrap.style.display = 'block';
+  } else {
+    wrap.style.display = 'none';
+    pills.innerHTML = '';
+  }
+  // Auto-derive badge from sub-section selection (hidden, backward compat)
+  updateBadgeFromSubCat();
+}
+
+function renderSubCatPills(subs){
+  const pills = document.getElementById('fSubCatPills');
+  pills.innerHTML = '';
+  subs.forEach(function(sub){
+    const pill = document.createElement('div');
+    pill.className = 'subsection-pill' + (selectedSubCats.includes(sub.value) ? ' selected' : '');
+    pill.dataset.value = sub.value;
+    pill.innerHTML = `<span class="pill-check">${selectedSubCats.includes(sub.value)?'✓':''}</span>${sub.label}`;
+    pill.onclick = function(){
+      const v = this.dataset.value;
+      if(selectedSubCats.includes(v)){
+        selectedSubCats = selectedSubCats.filter(x=>x!==v);
+      } else {
+        selectedSubCats.push(v);
+      }
+      // Re-render pills to reflect selection
+      const section = document.getElementById('fSection').value;
+      renderSubCatPills(getSubCatsForSection(section));
+      updateBadgeFromSubCat();
+      // Keep hidden input in sync
+      document.getElementById('fSubCat').value = selectedSubCats.join(',');
+    };
+    pills.appendChild(pill);
+  });
+}
+
+function updateBadgeFromSubCat(){
+  // Auto-set badge based on sub-cat (for backward compat with filtering)
+  const badgeEl = document.getElementById('fBadge');
+  if(!badgeEl) return;
+  if(selectedSubCats.includes('new')) badgeEl.value='new';
+  else if(selectedSubCats.includes('sale')) badgeEl.value='sale';
+  else if(selectedSubCats.includes('hot')) badgeEl.value='hot';
+  else if(selectedSubCats.includes('exclusive')) badgeEl.value='limited';
+  else badgeEl.value='new';
+}
+
+function openProductForm(data){
+  document.getElementById('formTitle').textContent=data?'Edit Product':'Add New Product';
+  document.getElementById('editFirestoreId').value=data?data.firestoreId:'';
+  document.getElementById('fName').value=data?data.name:'';
+  document.getElementById('fColorway').value=data?data.colorway:'';
+  document.getElementById('fSub').value=data?data.sub:'';
+  document.getElementById('fPrice').value=data?data.price:'';
+  document.getElementById('fOriginalPrice').value=data&&data.originalPrice?data.originalPrice:'';
+  document.getElementById('fType').value=data?data.type:'low';
+  // Section and sub-section pills
+  const section = data?data.section||'men':'men';
+  selectedSubCats = (data&&data.subCats) ? [...data.subCats] : [];
+  document.getElementById('fSection').value=section;
+  onSectionChange(section);
+  // fBadge is hidden, set from subCats or existing badge
+  const badgeEl = document.getElementById('fBadge');
+  if(badgeEl) badgeEl.value = data?data.badge:'new';
+  document.getElementById('fColor1').value=data&&data.colors?data.colors[0]:'#c8102e';
+  document.getElementById('fColor2').value=data&&data.colors?data.colors[1]:'#f5f3ee';
+  document.getElementById('fColor3').value=data&&data.colors?data.colors[2]:'#111111';
+  document.getElementById('fBg').value=data?data.bg:'#FFFFFF';
+
+  // Reset multi-image state
+  pendingImageFiles=[];
+  savedImageUrls=[];
+  if(data){
+    // Load existing images — imageUrls array or fallback to imageUrl string
+    const existing=data.imageUrls&&data.imageUrls.length?data.imageUrls:(data.imageUrl?[data.imageUrl]:[]);
+    savedImageUrls=[...existing];
+    document.getElementById('fImageUrlInput').value=existing.join('\n');
+  } else {
+    document.getElementById('fImageUrlInput').value='';
+  }
+  document.getElementById('fImageUrl').value=savedImageUrls[0]||'';
+  document.getElementById('fImageUrls').value=savedImageUrls.join(',');
+  document.getElementById('imageFile').value='';
+  renderImgThumbs();
+
+  // Reset upload area text
+  const total=savedImageUrls.length;
+  document.getElementById('uploadIcon').style.display=total?'none':'block';
+  document.getElementById('uploadText').innerHTML=total
+    ?`<span style="color:var(--green);font-weight:600">✅ ${total} photo${total>1?'s':''} loaded</span><br><span style="font-size:.72rem;color:#aaa">Click to add more</span>`
+    :'Click to add photos (select multiple)<br><span style="font-size:.72rem;color:#aaa">PNG, JPG, WEBP — up to 5MB each</span>';
+
+  const allSizes=['6','7','8','9','10','10.5','11','12'];
+  allSizes.forEach(s=>{
+    const id='sz'+s.replace('.','');
+    const el=document.getElementById(id);
+    if(el)el.checked=data?(data.sizes||[]).includes(s):['8','9','10','11'].includes(s);
+    const sid='sold'+s.replace('.','');
+    const sel=document.getElementById(sid);
+    if(sel)sel.checked=data?(data.soldSizes||[]).includes(s):false;
+  });
+  document.getElementById('productFormOverlay').classList.add('open');
+}
+
+function editProduct(firestoreId){
+  const p=allAdminProducts.find(x=>x.firestoreId===firestoreId);
+  if(p)openProductForm(p);
+}
+
+function closeProductForm(){
+  document.getElementById('productFormOverlay').classList.remove('open');
+  pendingImageFiles=[];savedImageUrls=[];
+}
+function closeFormOnBg(e){if(e.target.id==='productFormOverlay')closeProductForm();}
+
+async function saveProduct(){
+  const name=document.getElementById('fName').value.trim();
+  const price=parseFloat(document.getElementById('fPrice').value);
+  if(!name||!price){showAdminToast('Name and price are required','error');return;}
+  const btn=document.getElementById('saveProductBtn');
+  btn.textContent='Saving...';btn.disabled=true;
+
+  try{
+    const prog=document.getElementById('uploadProgress');
+    const bar=document.getElementById('uploadBar');
+    let allUrls=[...savedImageUrls];// already-uploaded URLs
+
+    // Upload any pending new files
+    if(pendingImageFiles.length>0){
+      prog.style.display='block';bar.style.width='0%';
+      btn.textContent=`Uploading ${pendingImageFiles.length} image${pendingImageFiles.length>1?'s':''}...`;
+      let pct=0;
+      const ticker=setInterval(()=>{pct=Math.min(pct+3,85);bar.style.width=pct+'%';},150);
+      try{
+        for(const file of pendingImageFiles){
+          const url=await window.fbUploadImage(file);
+          allUrls.push(url);
+        }
+        clearInterval(ticker);bar.style.width='100%';
+        setTimeout(()=>{prog.style.display='none';bar.style.width='0%';},600);
+      }catch(uploadErr){
+        clearInterval(ticker);prog.style.display='none';
+        btn.textContent='Save Product →';btn.disabled=false;
+        showAdminToast('Image upload failed: '+uploadErr.message,'error');
+        return;
+      }
+    }
+
+    // First URL = main display image
+    const imageUrl=allUrls[0]||'';
+    btn.textContent='Saving to store...';
+    const allSizes=['6','7','8','9','10','10.5','11','12'];
+    const sizes=allSizes.filter(s=>document.getElementById('sz'+s.replace('.',''))?.checked);
+    const soldSizes=allSizes.filter(s=>document.getElementById('sold'+s.replace('.',''))?.checked);
+    const origPrice=document.getElementById('fOriginalPrice').value;
+    const data={
+      name,
+      colorway:document.getElementById('fColorway').value.trim(),
+      sub:document.getElementById('fSub').value.trim(),
+      price,
+      badge: (document.getElementById('fBadge')||{value:'new'}).value,
+      type:document.getElementById('fType').value,
+      section:document.getElementById('fSection').value,
+      subCats: selectedSubCats.slice(),
+      colors:[document.getElementById('fColor1').value,document.getElementById('fColor2').value,document.getElementById('fColor3').value],
+      bg:document.getElementById('fBg').value,
+      sizes,soldSizes,
+      imageUrl,
+      imageUrls:allUrls,
+      ...(origPrice?{originalPrice:parseFloat(origPrice)}:{})
+    };
+    const firestoreId=document.getElementById('editFirestoreId').value;
+    await window.fbSaveProduct(data,firestoreId||null);
+    document.getElementById('imageFile').value='';
+    pendingImageFiles=[];savedImageUrls=[];
+    closeProductForm();
+    showAdminToast(firestoreId?'✅ Product updated! Store live instantly.':'✅ Product added! Showing on store now.','success');
+  }catch(e){
+    showAdminToast('Error: '+e.message,'error');
+  }
+  btn.textContent='Save Product →';btn.disabled=false;
+}
+
+// ── DELETE ──
+let deleteId=null;
+function confirmDelete(id){
+  if(!confirm('Delete this product? This cannot be undone.')) return;
+  deleteId=id;
+  executeProductDelete();
+}
+function closeDelete(){deleteId=null;}
+async function executeProductDelete(){
+  if(!deleteId)return;
+  try{
+    if(!window.fbDeleteProduct) throw new Error('Not connected to Firebase yet.');
+    await window.fbDeleteProduct(deleteId);
+    deleteId=null;
+    showAdminToast('Product deleted from store.','success');
+  }catch(e){showAdminToast('Error: '+e.message,'error');}
+}
+
+
+// ── BANNER TAB SWITCHER ──
+function switchBannerTab(tab, el){
+  document.querySelectorAll('.tab-btn').forEach(b=>{b.style.borderBottomColor='transparent';b.style.color='var(--muted)';});
+  el.style.borderBottomColor='var(--black)';el.style.color='var(--black)';
+  document.getElementById('bannerTabBg').style.display=tab==='bg'?'block':'none';
+  document.getElementById('bannerTabText').style.display=tab==='text'?'block':'none';
+}
+
+// ── BANNER PREVIEW ──
+function setGradPreset(c1,c2,c3){
+  document.getElementById('bgGrad1').value=c1;
+  document.getElementById('bgGrad2').value=c2;
+  document.getElementById('bgGrad3').value=c3;
+  updateBannerPreview();
+}
+
+function updateBannerPreview(){
+  const box=document.getElementById('bannerPreviewBox');
+  const imgUrl=document.getElementById('bannerImgUrl').value.trim();
+  const strength=document.getElementById('bannerOverlayStrength').value;
+  const alpha=(parseInt(strength)/100).toFixed(2);
+  const g1=document.getElementById('bgGrad1').value;
+  const g2=document.getElementById('bgGrad2').value;
+  const g3=document.getElementById('bgGrad3').value;
+
+  if(imgUrl){
+    box.style.background=`linear-gradient(rgba(0,0,0,${alpha}),rgba(0,0,0,${alpha})),url('${imgUrl}') center/cover no-repeat`;
+    document.getElementById('bannerImgPreview').src=imgUrl;
+    document.getElementById('bannerImgPreview').style.display='block';
+  } else {
+    box.style.background=`linear-gradient(120deg,${g1} 0%,${g2} 50%,${g3} 100%)`;
+  }
+
+  const pill=document.getElementById('bannerPill');
+  const headline=document.getElementById('bannerHeadline');
+  const sub=document.getElementById('bannerSubtext');
+  const pillColor=document.getElementById('bannerPillColor').value;
+  const headlineColor=document.getElementById('bannerHeadlineColor').value;
+  const subtextColor=document.getElementById('bannerSubtextColor').value;
+  const headlineFont=document.getElementById('bannerHeadlineFont').value;
+
+  if(pill){document.getElementById('prevPill').textContent=pill.value;document.getElementById('prevPill').style.background=pillColor;}
+  if(headline){
+    document.getElementById('prevHeadline').textContent=headline.value;
+    document.getElementById('prevHeadline').style.color=headlineColor;
+    document.getElementById('prevHeadline').style.fontFamily=`'${headlineFont}',sans-serif`;
+  }
+  if(sub){document.getElementById('prevSub').textContent=sub.value;document.getElementById('prevSub').style.color=subtextColor;}
+}
+
+function previewBannerImg(input){
+  const file=input.files[0];if(!file)return;
+  const reader=new FileReader();
+  reader.onload=e=>{
+    document.getElementById('bannerImgUrl').value='';// will be set after upload
+    document.getElementById('bannerImgPreview').src=e.target.result;
+    document.getElementById('bannerImgPreview').style.display='block';
+    document.getElementById('bannerUpIcon').style.display='none';
+    document.getElementById('bannerUpText').innerHTML=`<span style="color:var(--green);font-weight:600">✅ ${file.name}</span><br><span style="font-size:.72rem;color:#aaa">Will upload on Save</span>`;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function saveBanner(){
+  const btn=event.target;btn.textContent='Saving...';btn.disabled=true;
+  try{
+    let imgUrl=document.getElementById('bannerImgUrl').value.trim();
+    // Upload banner image if file selected
+    const bFile=document.getElementById('bannerImgFile').files[0];
+    if(bFile&&window.fbUploadImage){
+      document.getElementById('bannerUploadProgress').style.display='block';
+      const bar=document.getElementById('bannerUploadBar');
+      let pct=0;const tick=setInterval(()=>{pct=Math.min(pct+5,85);bar.style.width=pct+'%';},100);
+      imgUrl=await window.fbUploadImage(bFile);
+      clearInterval(tick);bar.style.width='100%';
+      document.getElementById('bannerImgUrl').value=imgUrl;
+      setTimeout(()=>{document.getElementById('bannerUploadProgress').style.display='none';bar.style.width='0';},600);
+    }
+    const strength=document.getElementById('bannerOverlayStrength').value;
+    const alpha=(parseInt(strength)/100).toFixed(2);
+    const settings={
+      bannerImgUrl:imgUrl,
+      bannerOverlay:`rgba(0,0,0,${alpha})`,
+      bannerBg:`linear-gradient(120deg,${document.getElementById('bgGrad1').value} 0%,${document.getElementById('bgGrad2').value} 50%,${document.getElementById('bgGrad3').value} 100%)`,
+      bannerPill:document.getElementById('bannerPill').value,
+      bannerPillColor:document.getElementById('bannerPillColor').value,
+      bannerHeadline:document.getElementById('bannerHeadline').value,
+      bannerHeadlineColor:document.getElementById('bannerHeadlineColor').value,
+      bannerHeadlineFont:document.getElementById('bannerHeadlineFont').value,
+      bannerSubtext:document.getElementById('bannerSubtext').value,
+      bannerSubtextColor:document.getElementById('bannerSubtextColor').value,
+    };
+    const existing=JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+    localStorage.setItem('dripster_settings',JSON.stringify({...existing,...settings}));
+    updateBannerPreview();
+    showAdminToast('✅ Banner saved! Reload your store to see changes.','success');
+  }catch(e){showAdminToast('Error: '+e.message,'error');}
+  btn.textContent='💾 Save Banner to Store';btn.disabled=false;
+}
+
+function resetBanner(){
+  localStorage.removeItem('dripster_settings');
+  location.reload();
+}
+
+// ── LOGO ── (per-letter colour editor)
+let letterColors = {}; // {0: '#111', 1: '#e63322', ...}
+
+function buildLetterColorPickers(){
+  const text = document.getElementById('logoFullText').value || 'dripster';
+  const box = document.getElementById('letterColorPickers');
+  // Preserve existing colours for each position
+  const newColors = {};
+  [...text].forEach((ch, i) => {
+    newColors[i] = letterColors[i] || (i < 4 ? '#111111' : '#e63322');
+  });
+  letterColors = newColors;
+  box.innerHTML = [...text].map((ch, i) => `
+    <div class="letter-slot">
+      <span class="letter-preview" id="lp_${i}" style="color:${letterColors[i]}" onclick="document.getElementById('lc_${i}').click()">${ch === ' ' ? '&nbsp;' : ch}</span>
+      <input type="color" class="letter-color-input" id="lc_${i}" value="${letterColors[i]}" oninput="setLetterColor(${i},this.value)">
+    </div>`).join('');
+  updateLogoPreview();
+}
+
+function setLetterColor(i, color){
+  letterColors[i] = color;
+  const lp = document.getElementById('lp_'+i);
+  if(lp) lp.style.color = color;
+  updateLogoPreview();
+}
+
+function applyColorToGroup(mode, c1, c2){
+  const text = document.getElementById('logoFullText').value || 'dripster';
+  [...text].forEach((ch, i) => {
+    if(mode === 'all') letterColors[i] = c1;
+    else if(mode === 'odd') letterColors[i] = i % 2 === 0 ? c1 : c2;
+    else if(mode === 'reset') letterColors[i] = i < 4 ? '#111111' : '#e63322';
+    const inp = document.getElementById('lc_'+i);
+    const lp  = document.getElementById('lp_'+i);
+    if(inp) inp.value = letterColors[i];
+    if(lp)  lp.style.color = letterColors[i];
+  });
+  updateLogoPreview();
+}
+
+function updateLogoPreview(){
+  const text = document.getElementById('logoFullText') ? document.getElementById('logoFullText').value || 'dripster' : 'dripster';
+  const font = document.getElementById('logoFont') ? document.getElementById('logoFont').value : 'Syne';
+  const size = document.getElementById('logoSize') ? document.getElementById('logoSize').value : '1.5';
+  const lp = document.getElementById('logoPreviewText');
+  if(!lp) return;
+  lp.style.fontFamily = `'${font}',sans-serif`;
+  lp.style.fontSize = size+'rem';
+  lp.innerHTML = [...text].map((ch, i) =>
+    `<span style="color:${letterColors[i]||'#111'}">${ch}</span>`).join('');
+}
+
+function saveLogoText(){
+  const text = document.getElementById('logoFullText').value || 'dripster';
+  const font = document.getElementById('logoFont').value;
+  const size = document.getElementById('logoSize').value;
+  const settings = {
+    logoLetterColors: JSON.stringify(letterColors),
+    logoFullText: text,
+    logoFont: font,
+    logoSize: size,
+    logo1Text: text,
+    logo2Text: '',
+    logo1Color: letterColors[0]||'#111',
+    logo2Color: letterColors[Object.keys(letterColors).length-1]||'#e63322',
+  };
+  const existing = JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+  const merged = {...existing,...settings};
+  localStorage.setItem('dripster_settings', JSON.stringify(merged));
+  if(window.fbSyncConfig) window.fbSyncConfig('settings', merged);
+  loadAdminLogo(merged);
+  showAdminToast('✅ Store logo saved!','success');
+}
+
+function loadAdminLogo(s){
+  s = s || JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+  const topbar = document.getElementById('adminTopbarLogo');
+  const loginLogo = document.getElementById('adminLoginLogo');
+  const adminPreview = document.getElementById('adminLogoPreview');
+
+  function buildAdminHTML(){
+    // Admin uses adminLogoImgUrl if set, else falls back to text logo
+    if(s.adminLogoImgUrl && s.adminLogoImgUrl.trim()){
+      return `<img src="${s.adminLogoImgUrl}" alt="Logo" style="height:28px;object-fit:contain;vertical-align:middle;">`;
+    }
+    if(s.logoLetterColors && s.logoFullText){
+      try{
+        const colors = JSON.parse(s.logoLetterColors);
+        return [...s.logoFullText].map((ch,i)=>`<span style="color:${colors[i]||'#fff'}">${ch}</span>`).join('');
+      }catch(e){}
+    }
+    if(s.logo1Text){
+      return `<span style="color:${s.logo1Color||'#fff'}">${s.logo1Text}</span><span style="color:${s.logo2Color||'#e63322'}">${s.logo2Text||''}</span>`;
+    }
+    return `drip<span style="color:#e63322">ster</span>`;
+  }
+
+  function buildLoginHTML(){
+    if(s.adminLogoImgUrl && s.adminLogoImgUrl.trim()){
+      return `<img src="${s.adminLogoImgUrl}" alt="Logo" style="height:42px;object-fit:contain;vertical-align:middle;">`;
+    }
+    if(s.logoLetterColors && s.logoFullText){
+      try{
+        const colors = JSON.parse(s.logoLetterColors);
+        return [...s.logoFullText].map((ch,i)=>`<span style="color:${colors[i]||'#111'}">${ch}</span>`).join('');
+      }catch(e){}
+    }
+    if(s.logo1Text){
+      return `<span style="color:${s.logo1Color||'#111'}">${s.logo1Text}</span><span style="color:${s.logo2Color||'#e63322'}">${s.logo2Text||''}</span>`;
+    }
+    return `drip<span style="color:#e63322">ster</span>`;
+  }
+
+  if(topbar){
+    const font = s.logoFont ? `font-family:'${s.logoFont}',sans-serif;` : '';
+    topbar.innerHTML = buildAdminHTML() + ` <span style="font-size:.7rem;color:#555;font-weight:400;letter-spacing:1px"> ADMIN</span>`;
+    if(s.logoFont) topbar.style.fontFamily = `'${s.logoFont}',sans-serif`;
+  }
+  if(loginLogo){
+    loginLogo.innerHTML = buildLoginHTML();
+    if(s.logoFont) loginLogo.style.fontFamily = `'${s.logoFont}',sans-serif`;
+  }
+  if(adminPreview){
+    adminPreview.innerHTML = buildAdminHTML();
+  }
+}
+
+function switchLogoTab(tab, btn){
+  document.getElementById('logoTabStoreContent').style.display = tab==='store'?'block':'none';
+  document.getElementById('logoTabAdminContent').style.display = tab==='admin'?'block':'none';
+  document.querySelectorAll('[id^="logoTab"][id$="Content"]').forEach(el=>{});
+  document.querySelectorAll('.tab-btn').forEach(b=>{ b.style.borderBottomColor='transparent'; b.style.color='var(--muted)'; });
+  if(btn){ btn.style.borderBottomColor='var(--black)'; btn.style.color='var(--black)'; }
+}
+
+function previewLogoImg(input, previewId, iconId, textId){
+  const file=input.files[0]; if(!file)return;
+  const reader=new FileReader();
+  reader.onload=e=>{
+    const preview=document.getElementById(previewId);
+    if(preview){ preview.src=e.target.result; preview.style.display='block'; }
+    const icon=document.getElementById(iconId); if(icon) icon.style.display='none';
+    const text=document.getElementById(textId); if(text) text.innerHTML=`<span style="color:var(--green);font-weight:600">✅ ${file.name}</span>`;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function saveLogoImage(target){
+  const urlEl = target==='store' ? document.getElementById('storeLogoImgUrl') : document.getElementById('adminLogoImgUrl');
+  const fileEl = target==='store' ? document.getElementById('storeLogoImgFile') : document.getElementById('adminLogoImgFile');
+  const prevId = target==='store'?'storeLogoImgPreview':'adminLogoImgPreview';
+  const iconId = target==='store'?'storeLogoUpIcon':'adminLogoUpIcon';
+  const textId = target==='store'?'storeLogoUpText':'adminLogoUpText';
+
+  let imgUrl = urlEl ? urlEl.value.trim() : '';
+
+  // If file selected, try Cloudinary first, otherwise use base64
+  const lFile = fileEl ? fileEl.files[0] : null;
+  if(lFile){
+    if(window.fbUploadImage){
+      try{ imgUrl = await window.fbUploadImage(lFile); }
+      catch(e){ console.log('Cloudinary failed, using base64'); }
+    }
+    // Fallback: read as base64 directly
+    if(!imgUrl){
+      imgUrl = await new Promise(res=>{
+        const r=new FileReader();
+        r.onload=e=>res(e.target.result);
+        r.readAsDataURL(lFile);
+      });
+    }
+  }
+
+  // Last resort: grab from preview element
+  if(!imgUrl){
+    const prev = document.getElementById(prevId);
+    if(prev && prev.src && (prev.src.startsWith('data:') || prev.src.startsWith('http'))) imgUrl = prev.src;
+  }
+
+  if(!imgUrl){showAdminToast('Please upload a file or paste a URL first','error');return;}
+
+  // Save to localStorage + Firestore
+  const key = target==='store' ? 'logoImgUrl' : 'adminLogoImgUrl';
+  const existing=JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+  existing[key]=imgUrl;
+  localStorage.setItem('dripster_settings',JSON.stringify(existing));
+  if(target==='store' && window.fbSyncConfig) window.fbSyncConfig('settings', existing);
+
+  // Update preview element
+  const prev = document.getElementById(prevId);
+  if(prev){ prev.src=imgUrl; prev.style.display='block'; }
+  const icon=document.getElementById(iconId); if(icon) icon.style.display='none';
+  const text=document.getElementById(textId); if(text) text.innerHTML=`<span style="color:var(--green);font-weight:600">✅ Logo saved!</span>`;
+
+  // Force update admin topbar + login logo
+  loadAdminLogo(existing);
+  showAdminToast(`✅ ${target==='store'?'Store':'Admin'} logo saved!`,'success');
+}
+
+function clearLogoImage(target){
+  const key = target==='store' ? 'logoImgUrl' : 'adminLogoImgUrl';
+  const prevId = target==='store'?'storeLogoImgPreview':'adminLogoImgPreview';
+  const iconId = target==='store'?'storeLogoUpIcon':'adminLogoUpIcon';
+  const textId = target==='store'?'storeLogoUpText':'adminLogoUpText';
+  const existing=JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+  delete existing[key];
+  localStorage.setItem('dripster_settings',JSON.stringify(existing));
+  const prev=document.getElementById(prevId); if(prev) prev.style.display='none';
+  const icon=document.getElementById(iconId); if(icon) icon.style.display='block';
+  const text=document.getElementById(textId); if(text) text.innerHTML=`Click to upload ${target} logo<br><span style="font-size:.72rem;color:#aaa">PNG transparent recommended</span>`;
+  loadAdminLogo(existing);
+  showAdminToast(`${target==='store'?'Store':'Admin'} logo removed`,'success');
+}
+
+// ── CATEGORIES EDITOR ──
+const DEFAULT_CATEGORIES = {
+  featured:[
+    {id:'new-drops',title:'New Drops',desc:'Just arrived',emoji:'🔥',bg:'#FFFFFF',filter:'new',imgUrl:''},
+    {id:'exclusive',title:'Exclusive',desc:'Limited & rare drops',emoji:'⭐',bg:'#1a1a1a',filter:'exclusive',imgUrl:''},
+    {id:'sale',title:'Sale',desc:'Special prices',emoji:'🏷️',bg:'#eef4f0',filter:'sale',imgUrl:''},
+    {id:'bestsellers',title:'Bestsellers',desc:'Fan favourites',emoji:'🔥',bg:'#fff0ef',filter:'hot',imgUrl:''},
+  ],
+  jordan:[
+    {id:'jordan1',title:'Jordan 1',desc:'All styles',emoji:'👟',bg:'#FFFFFF',filter:'high',imgUrl:''},
+    {id:'jordan4',title:'Jordan 4',desc:'Shop now',emoji:'👟',bg:'#f0f2ff',filter:'jordan4',imgUrl:''},
+    {id:'jordan11',title:'Jordan 11',desc:'Shop now',emoji:'👟',bg:'#eef4f0',filter:'jordan11',imgUrl:''},
+    {id:'excl2',title:'Exclusive',desc:'Limited drops',emoji:'⭐',bg:'#f5f0f0',filter:'exclusive',imgUrl:''},
+  ],
+  women:[
+    {id:'women-all',title:"All Women's",desc:'Shop now',emoji:'👟',bg:'#fdf0f5',filter:'women',imgUrl:''},
+    {id:'women-high',title:'Jordan 1 High W',desc:'Shop now',emoji:'👟',bg:'#f0f5fd',filter:'women',imgUrl:''},
+    {id:'women-low',title:'Jordan 1 Low W',desc:'Shop now',emoji:'👟',bg:'#f0fdf5',filter:'women',imgUrl:''},
+    {id:'women-mid',title:'Jordan 1 Mid W',desc:'Shop now',emoji:'👟',bg:'#fdf5f0',filter:'women',imgUrl:''},
+  ],
+  kids:[
+    {id:'kids-all',title:"All Kids'",desc:'Shop now',emoji:'👟',bg:'#FFFFFF',filter:'kids',imgUrl:''},
+    {id:'kids-big',title:'Big Kids',desc:'Shop now',emoji:'👟',bg:'#f0f2ff',filter:'kids',imgUrl:''},
+    {id:'kids-little',title:'Little Kids',desc:'Shop now',emoji:'👟',bg:'#eef4f0',filter:'kids',imgUrl:''},
+    {id:'kids-toddler',title:'Toddlers',desc:'Shop now',emoji:'👟',bg:'#fdf5e0',filter:'kids',imgUrl:''},
+  ]
+};
+
+let categories = {};
+
+function loadCategories(){
+  const saved = localStorage.getItem('dripster_categories');
+  categories = saved ? JSON.parse(saved) : JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
+  renderCategorySection('featured','featuredCatList');
+  renderCategorySection('jordan','jordanCatList');
+  renderCategorySection('women','womenCatList');
+  renderCategorySection('kids','kidsCatList');
+}
+
+function saveCategories(){
+  localStorage.setItem('dripster_categories', JSON.stringify(categories));
+  if(window.fbSyncConfig) window.fbSyncConfig('categories', {data: JSON.stringify(categories)});
+}
+
+function renderCategorySection(section, containerId){
+  const box = document.getElementById(containerId);
+  if(!box) return;
+  const cats = categories[section] || [];
+  box.innerHTML = '';
+
+  cats.forEach(function(cat, i){
+    const row = document.createElement('div');
+    row.className = 'cat-editor-row';
+
+    // ── Thumb ──
+    const thumb = document.createElement('div');
+    thumb.className = 'cat-editor-thumb';
+    thumb.title = 'Click to change image';
+
+    // Use a hidden file input per-row to avoid file GC and closure issues
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.style.cssText = 'display:none;';
+    // Capture i with IIFE to avoid closure bug
+    fileInput.onchange = (function(capturedSection, capturedIdx){
+      return function(e){
+        const file = e.target.files[0]; if(!file) return;
+        const reader = new FileReader();
+        reader.onload = function(ev){
+          categories[capturedSection][capturedIdx].imgUrl = ev.target.result;
+          saveCategories();
+          // Update thumbnail immediately without re-render
+          const existingImg = thumb.querySelector('img');
+          const existingEm  = thumb.querySelector('span');
+          if(existingImg) existingImg.src = ev.target.result;
+          else {
+            if(existingEm) existingEm.remove();
+            const newImg = document.createElement('img');
+            newImg.src = ev.target.result;
+            newImg.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:4px;';
+            thumb.insertBefore(newImg, thumb.querySelector('.thumb-overlay'));
+          }
+          showAdminToast('✅ Image saved!','success');
+        };
+        reader.readAsDataURL(file);
+      };
+    })(section, i);
+
+    thumb.onclick = function(){ fileInput.click(); };
+    thumb.appendChild(fileInput);
+
+    if(cat.imgUrl && cat.imgUrl.trim()){
+      const img = document.createElement('img');
+      img.src = cat.imgUrl;
+      img.alt = cat.title || '';
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:4px;';
+      thumb.appendChild(img);
+    } else {
+      const em = document.createElement('span');
+      em.style.fontSize = '1.8rem';
+      em.textContent = cat.emoji || '📷';
+      thumb.appendChild(em);
+    }
+    const ov = document.createElement('div');
+    ov.className = 'thumb-overlay';
+    ov.textContent = '📷 Change';
+    thumb.appendChild(ov);
+
+    // ── Inputs ──
+    const inputs = document.createElement('div');
+    inputs.className = 'cat-editor-inputs';
+    const fields = [
+      {lbl:'Title', val:cat.title||'', key:'title', ph:'Title'},
+      {lbl:'Description', val:cat.desc||'', key:'desc', ph:'Description'},
+      {lbl:'Filter', val:cat.filter||'', key:'filter', ph:'Filter type (e.g. new, sale, jordan4)', style:'font-size:.75rem;color:var(--muted);'}
+    ];
+    fields.forEach(function(f){
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.placeholder = f.ph;
+      inp.value = f.val;
+      if(f.style) inp.style.cssText = f.style;
+      inp.oninput = (function(capturedSection, capturedIdx, capturedKey){
+        return function(){ categories[capturedSection][capturedIdx][capturedKey] = this.value; };
+      })(section, i, f.key);
+      inputs.appendChild(inp);
+    });
+
+    // ── Actions ──
+    const actions = document.createElement('div');
+    actions.className = 'cat-editor-actions';
+    const colorPick = document.createElement('input');
+    colorPick.type = 'color';
+    colorPick.value = cat.bg || '#ffffff';
+    colorPick.title = 'Card background colour';
+    colorPick.style.cssText = 'width:32px;height:32px;border:1px solid var(--border);border-radius:4px;cursor:pointer;padding:2px;';
+    colorPick.oninput = (function(capturedSection, capturedIdx){
+      return function(){ categories[capturedSection][capturedIdx].bg = this.value; };
+    })(section, i);
+    actions.appendChild(colorPick);
+
+    if(i > 0){
+      const upB = document.createElement('button');
+      upB.className = 'act-btn act-edit'; upB.textContent = '↑'; upB.title = 'Move up';
+      upB.onclick = (function(s,idx){ return function(){ moveCat(s,idx,-1); }; })(section,i);
+      actions.appendChild(upB);
+    }
+    if(i < cats.length-1){
+      const dnB = document.createElement('button');
+      dnB.className = 'act-btn act-edit'; dnB.textContent = '↓'; dnB.title = 'Move down';
+      dnB.onclick = (function(s,idx){ return function(){ moveCat(s,idx,1); }; })(section,i);
+      actions.appendChild(dnB);
+    }
+
+    // ── Delete ──
+    const del = document.createElement('button');
+    del.className = 'act-btn act-del'; del.textContent = '✕'; del.title = 'Remove card';
+    del.onclick = (function(s,idx){ return function(){ removeCat(s,idx); }; })(section,i);
+
+    row.appendChild(thumb);
+    row.appendChild(inputs);
+    row.appendChild(actions);
+    row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+
+function updateCat(section, idx, field, val){
+  categories[section][idx][field] = val;
+}
+
+function moveCat(section, idx, dir){
+  const arr = categories[section];
+  const newIdx = idx + dir;
+  if(newIdx<0||newIdx>=arr.length) return;
+  [arr[idx],arr[newIdx]] = [arr[newIdx],arr[idx]];
+  renderCategorySection(section, section==='featured'?'featuredCatList':section==='jordan'?'jordanCatList':section==='women'?'womenCatList':'kidsCatList');
+}
+
+function removeCat(section, idx){
+  if(!confirm('Remove this category card?')) return;
+  categories[section].splice(idx,1);
+  saveCategories();
+  const listId = section==='featured'?'featuredCatList':section==='jordan'?'jordanCatList':section==='women'?'womenCatList':'kidsCatList';
+  renderCategorySection(section, listId);
+  showAdminToast('Card removed','success');
+}
+
+function addCategoryCard(section){
+  categories[section] = categories[section]||[];
+  categories[section].push({id:'cat-'+Date.now(),title:'New Card',desc:'Description',emoji:'👟',bg:'#f0f0f0',filter:'',imgUrl:''});
+  saveCategories();
+  const listId = section==='featured'?'featuredCatList':section==='jordan'?'jordanCatList':section==='women'?'womenCatList':'kidsCatList';
+  renderCategorySection(section, listId);
+}
+
+function saveCategorySection(section){
+  saveCategories();
+  showAdminToast('✅ Categories saved to store!','success');
+}
+
+// Save all at once - called from a global save
+function saveAllCategories(){
+  saveCategories();
+  const btn = document.querySelector('[onclick="saveAllCategories()"]');
+  if(btn){
+    const orig = btn.innerHTML;
+    btn.innerHTML = '✅ Saved to Store!';
+    btn.style.background = 'var(--green)';
+    btn.style.transform = 'scale(1.03)';
+    btn.style.transition = 'all .2s';
+    btn.disabled = true;
+    setTimeout(()=>{
+      btn.innerHTML = orig;
+      btn.style.background = '';
+      btn.style.transform = '';
+      btn.disabled = false;
+    }, 2200);
+  }
+  showAdminToast('✅ All categories saved to store!','success');
+}
+
+// ── CROP SYSTEM ──
+let cropState = { section:null, idx:null, img:null, offsetX:0, offsetY:0, scale:1, ratioW:4, ratioH:3, dragging:false, startX:0, startY:0, imgX:0, imgY:0 };
+
+function openCropForCat(section, idx){
+  // Remove any stale input first
+  const old = document.getElementById('_cropFileInput');
+  if(old) old.remove();
+
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.id = '_cropFileInput';
+  input.style.cssText = 'position:fixed;top:-9999px;opacity:0;';
+  document.body.appendChild(input);
+
+  input.onchange = e => {
+    const file = e.target.files[0];
+    if(!file){ input.remove(); return; }
+    const reader = new FileReader();
+    reader.onload = ev => {
+      cropState.section = section;
+      cropState.idx = idx;
+      cropState.imgX = 0;
+      cropState.imgY = 0;
+      loadCropImage(ev.target.result);
+      input.remove();
+    };
+    reader.readAsDataURL(file);
+  };
+  input.click();
+}
+
+function loadCropImage(src){
+  const img = new Image();
+  img.onload = ()=>{
+    cropState.img = img;
+    const canvas = document.getElementById('cropCanvas');
+    const wrap = document.getElementById('cropCanvasWrap');
+    const maxW = Math.min(500, wrap.offsetWidth||500);
+    const scale = Math.min(maxW/img.width, 300/img.height, 1);
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    cropState.scale = scale;
+    cropState.imgX = 0; cropState.imgY = 0;
+    drawCrop();
+    positionCropFrame();
+    document.getElementById('cropOverlay').classList.add('open');
+    setupCropDrag();
+  };
+  img.src = src;
+}
+
+function drawCrop(){
+  const canvas = document.getElementById('cropCanvas');
+  const ctx = canvas.getContext('2d');
+  const img = cropState.img;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(img, cropState.imgX, cropState.imgY, img.width*cropState.scale, img.height*cropState.scale);
+}
+
+function positionCropFrame(){
+  const canvas = document.getElementById('cropCanvas');
+  const frame = document.getElementById('cropFrame');
+  const {ratioW,ratioH} = cropState;
+  const maxW = canvas.width * 0.9;
+  const maxH = canvas.height * 0.9;
+  let fw = maxW, fh = fw*(ratioH/ratioW);
+  if(fh>maxH){ fh=maxH; fw=fh*(ratioW/ratioH); }
+  const fl = (canvas.width-fw)/2;
+  const ft = (canvas.height-fh)/2;
+  frame.style.left=fl+'px'; frame.style.top=ft+'px';
+  frame.style.width=fw+'px'; frame.style.height=fh+'px';
+  cropState.frameX=fl; cropState.frameY=ft; cropState.frameW=fw; cropState.frameH=fh;
+}
+
+function setCropRatio(w,h,btn){
+  cropState.ratioW=w; cropState.ratioH=h;
+  document.querySelectorAll('.crop-ratio-btn').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  positionCropFrame();
+}
+
+function setupCropDrag(){
+  const canvas = document.getElementById('cropCanvas');
+  canvas.onmousedown = e=>{ cropState.dragging=true; cropState.startX=e.clientX-cropState.imgX; cropState.startY=e.clientY-cropState.imgY; };
+  canvas.onmousemove = e=>{ if(!cropState.dragging)return; cropState.imgX=e.clientX-cropState.startX; cropState.imgY=e.clientY-cropState.startY; drawCrop(); };
+  canvas.onmouseup = ()=>{ cropState.dragging=false; };
+  canvas.onmouseleave = ()=>{ cropState.dragging=false; };
+  // Touch
+  canvas.ontouchstart = e=>{ const t=e.touches[0]; cropState.dragging=true; cropState.startX=t.clientX-cropState.imgX; cropState.startY=t.clientY-cropState.imgY; };
+  canvas.ontouchmove = e=>{ e.preventDefault(); if(!cropState.dragging)return; const t=e.touches[0]; cropState.imgX=t.clientX-cropState.startX; cropState.imgY=t.clientY-cropState.startY; drawCrop(); };
+  canvas.ontouchend = ()=>{ cropState.dragging=false; };
+}
+
+function applyCrop(){
+  const {frameX,frameY,frameW,frameH,scale,imgX,imgY,img,section,idx} = cropState;
+  if(!img || section===null || idx===null) return;
+
+  const outCanvas = document.createElement('canvas');
+  const cropRatio = frameW / frameH;
+  // Output 320px wide to keep localStorage usage low
+  outCanvas.width = 320;
+  outCanvas.height = Math.round(320 / cropRatio);
+  const ctx = outCanvas.getContext('2d');
+
+  // Convert frame coords (on display canvas) back to source image coords
+  const srcX = (frameX - imgX) / scale;
+  const srcY = (frameY - imgY) / scale;
+  const srcW = frameW / scale;
+  const srcH = frameH / scale;
+
+  // Clamp to image bounds
+  const clampedSrcX = Math.max(0, srcX);
+  const clampedSrcY = Math.max(0, srcY);
+  const clampedSrcW = Math.min(srcW, img.width - clampedSrcX);
+  const clampedSrcH = Math.min(srcH, img.height - clampedSrcY);
+
+  ctx.drawImage(img, clampedSrcX, clampedSrcY, clampedSrcW, clampedSrcH, 0, 0, outCanvas.width, outCanvas.height);
+  const dataUrl = outCanvas.toDataURL('image/jpeg', 0.80);
+
+  categories[section][idx].imgUrl = dataUrl;
+  saveCategories();
+
+  const listId = {featured:'featuredCatList',jordan:'jordanCatList',women:'womenCatList',kids:'kidsCatList'}[section];
+  renderCategorySection(section, listId);
+  closeCropModal();
+  showAdminToast('✅ Image saved!','success');
+}
+
+function closeCropModal(){
+  document.getElementById('cropOverlay').classList.remove('open');
+}
+
+// ── DRAG REORDER ──
+let reorderMode = false;
+let dragSrc = null;
+
+// ── MULTI-IMAGE UPLOAD ──
+let pendingImageFiles=[];// files queued for upload
+let savedImageUrls=[];  // already-uploaded URLs
+
+function handleMultiImages(input){
+  const files=Array.from(input.files);
+  files.forEach(f=>{
+    if(!pendingImageFiles.find(x=>x.name===f.name)) pendingImageFiles.push(f);
+  });
+  renderImgThumbs();
+  document.getElementById('uploadIcon').style.display='none';
+  document.getElementById('uploadText').innerHTML=`<span style="color:var(--green);font-weight:600">✅ ${pendingImageFiles.length+savedImageUrls.length} photo${pendingImageFiles.length+savedImageUrls.length>1?'s':''} ready</span><br><span style="font-size:.72rem;color:#aaa">Click to add more</span>`;
+}
+
+function renderImgThumbs(){
+  const box=document.getElementById('multiImgList');
+  const allItems=[
+    ...savedImageUrls.map((u,i)=>({type:'url',val:u,idx:i})),
+    ...pendingImageFiles.map((f,i)=>({type:'file',val:f,idx:i}))
+  ];
+  if(!allItems.length){box.innerHTML='';return;}
+  box.innerHTML=allItems.map((item,i)=>{
+    const src=item.type==='url'?item.val:URL.createObjectURL(item.val);
+    const label=i===0?'<div style="position:absolute;bottom:2px;left:2px;background:var(--accent);color:#fff;font-size:.55rem;font-family:var(--font-head);font-weight:700;padding:2px 5px;border-radius:2px;letter-spacing:.5px;">MAIN</div>':'';
+    return`<div style="position:relative;width:70px;height:70px;border-radius:6px;overflow:hidden;border:${i===0?'2px solid var(--accent)':'1.5px solid var(--border)'};">
+      <img src="${src}" style="width:100%;height:100%;object-fit:cover;">
+      ${label}
+      <button onclick="removeImg(${i},'${item.type}')" style="position:absolute;top:2px;right:2px;background:rgba(0,0,0,.6);color:#fff;border:none;border-radius:50%;width:18px;height:18px;font-size:.65rem;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">✕</button>
+    </div>`;
+  }).join('');
+}
+
+function removeImg(idx,type){
+  if(type==='url') savedImageUrls.splice(idx-0,1);
+  else pendingImageFiles.splice(idx-savedImageUrls.length,1);
+  renderImgThumbs();
+  const total=savedImageUrls.length+pendingImageFiles.length;
+  if(total===0){
+    document.getElementById('uploadIcon').style.display='block';
+    document.getElementById('uploadText').innerHTML='Click to add photos (select multiple)<br><span style="font-size:.72rem;color:#aaa">PNG, JPG, WEBP — up to 5MB each</span>';
+  }
+}
+
+function syncUrlsFromTextarea(){
+  const lines=document.getElementById('fImageUrlInput').value.split('\n').map(l=>l.trim()).filter(Boolean);
+  savedImageUrls=lines;pendingImageFiles=[];renderImgThumbs();
+  document.getElementById('fImageUrl').value=lines[0]||'';
+  document.getElementById('fImageUrls').value=lines.join(',');
+}
+
+// ── BANNER ──
+function saveBanner(){
+  const btn=document.querySelector('[onclick="saveBanner()"]');
+  if(btn){btn.textContent='Saving...';btn.disabled=true;}
+  try{
+    const settings={
+      bannerImgUrl:document.getElementById('bannerImgUrl').value,
+      bannerOverlay:`rgba(0,0,0,${document.getElementById('bannerOverlayStrength').value/100})`,
+      bannerBg:`linear-gradient(120deg,${document.getElementById('bgGrad1').value},${document.getElementById('bgGrad2').value},${document.getElementById('bgGrad3').value})`,
+      bannerPill:document.getElementById('bannerPill').value,
+      bannerPillColor:document.getElementById('bannerPillColor').value,
+      bannerHeadline:document.getElementById('bannerHeadline').value,
+      bannerHeadlineColor:document.getElementById('bannerHeadlineColor').value,
+      bannerHeadlineFont:document.getElementById('bannerHeadlineFont').value,
+      bannerSubtext:document.getElementById('bannerSubtext').value,
+      bannerSubtextColor:document.getElementById('bannerSubtextColor').value,
+    };
+    document.getElementById('prevPill').textContent=settings.bannerPill;
+    document.getElementById('prevHeadline').textContent=settings.bannerHeadline;
+    document.getElementById('prevSub').textContent=settings.bannerSubtext;
+    const existing=JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+    const merged={...existing,...settings};
+    localStorage.setItem('dripster_settings',JSON.stringify(merged));
+    if(window.fbSyncConfig) window.fbSyncConfig('settings', merged);
+    showAdminToast('✅ Banner saved! Reload your store to see changes.','success');
+  }catch(e){showAdminToast('Error: '+e.message,'error');}
+  if(btn){btn.textContent='💾 Save Banner to Store';btn.disabled=false;}
+}
+
+function resetBanner(){
+  localStorage.removeItem('dripster_settings');
+  location.reload();
+}
+
+// ── TOAST ──
+let toastT;
+function showAdminToast(msg,type){
+  const t=document.getElementById('adminToast');
+  t.textContent=msg;t.className='toast show '+(type||'');
+  clearTimeout(toastT);toastT=setTimeout(()=>t.className='toast',3000);
+}
+
+// ── INIT ──
+window.addEventListener('load',()=>{
+  const s=JSON.parse(localStorage.getItem('dripster_settings')||'{}');
+  if(s.logoLetterColors){ try{letterColors=JSON.parse(s.logoLetterColors);}catch(e){} }
+  if(s.logoFullText){ const el=document.getElementById('logoFullText'); if(el) el.value=s.logoFullText; }
+  if(s.adminLogoImgUrl){
+    const prev=document.getElementById('adminLogoImgPreview');
+    if(prev){ prev.src=s.adminLogoImgUrl; prev.style.display='block'; }
+    const icon=document.getElementById('adminLogoUpIcon'); if(icon) icon.style.display='none';
+    const text=document.getElementById('adminLogoUpText'); if(text) text.innerHTML='<span style="color:var(--green);font-weight:600">✅ Logo loaded</span>';
+  }
+  if(s.logoImgUrl){
+    const prev=document.getElementById('storeLogoImgPreview');
+    if(prev){ prev.src=s.logoImgUrl; prev.style.display='block'; }
+    const icon=document.getElementById('storeLogoUpIcon'); if(icon) icon.style.display='none';
+    const text=document.getElementById('storeLogoUpText'); if(text) text.innerHTML='<span style="color:var(--green);font-weight:600">✅ Logo loaded</span>';
+  }
+  buildLetterColorPickers();
+  loadAdminLogo(s);
+  loadCategories();
+});
+</script>
+</body>
+</html>
